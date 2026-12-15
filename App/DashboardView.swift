@@ -8,68 +8,73 @@ struct DashboardView: View {
     @Environment(\.openURL) private var openURL
     @State private var showingDiagnostics = false
 
-    private let accent = Color(red: 0.18, green: 0.47, blue: 0.54)
+    @Environment(\.colorScheme) private var scheme
+    @Environment(\.dynamicTypeSize) private var textSize
+    private var accent: Color { scheme == .dark ? .mint : Color(red: 0.02, green: 0.38, blue: 0.41) }
 
     var body: some View {
         NavigationStack {
             ScrollView {
-                VStack(alignment: .leading, spacing: 24) {
-                    connectionCard
-
-                    VStack(alignment: .leading, spacing: 0) {
-                        Text("电量")
-                            .font(.headline)
-                            .padding(.bottom, 8)
-                        ForEach(BatteryPart.allCases) { part in
-                            batteryRow(part)
-                            if part != .chargingCase { Divider().padding(.leading, 50) }
+                VStack(spacing: 18) {
+                    HStack {
+                        VStack(alignment: .leading, spacing: 6) {
+                            Text("Galaxy Buds FE").font(.largeTitle.bold())
+                            HStack(spacing: 7) {
+                                Circle().fill(bluetooth.levels.isEmpty ? Color.secondary : accent).frame(width: 7)
+                                Text(bluetooth.state == .poweredOn ? bluetooth.link.title : bluetooth.radioStatus)
+                                if bluetooth.scanning || bluetooth.reading { ProgressView().controlSize(.small) }
+                            }.font(.subheadline).fixedSize(horizontal: false, vertical: true)
                         }
-                    }
-
-                    VStack(alignment: .leading, spacing: 12) {
-                        Button {
-                            bluetooth.refresh()
-                        } label: {
+                        Spacer()
+                        Image(systemName: "earbuds").font(.system(size: 48)).foregroundStyle(accent)
+                            .accessibilityHidden(true)
+                    }.padding(.horizontal, 6)
+                    VStack(spacing: 18) {
+                        let layout = textSize.isAccessibilitySize ? AnyLayout(VStackLayout()) : AnyLayout(HStackLayout(spacing: 10))
+                        layout {
+                            ForEach(BatteryPart.allCases) { part in batteryGauge(part) }
+                        }
+                        Divider()
+                        Button(action: bluetooth.refresh) {
                             Label("刷新电量", systemImage: "arrow.clockwise")
-                                .fontWeight(.semibold)
-                                .frame(maxWidth: .infinity, minHeight: 30)
+                                .font(.headline).frame(maxWidth: .infinity, minHeight: 34)
                         }
-                        .buttonStyle(.borderedProminent)
-                        .controlSize(.large)
-                        .disabled(!canRefresh)
-
-                        Text(bluetooth.status)
-                            .font(.footnote)
-                            .foregroundStyle(.secondary)
-                            .fixedSize(horizontal: false, vertical: true)
-
-                        if bluetooth.state == .unauthorized {
-                            Button("打开系统设置") {
-                                if let url = URL(string: UIApplication.openSettingsURLString) { openURL(url) }
-                            }
+                        .buttonStyle(.borderedProminent).buttonBorderShape(.capsule)
+                        .tint(Color(red: 0.02, green: 0.39, blue: 0.42))
+                        .disabled(bluetooth.state != .poweredOn || bluetooth.reading || bluetooth.link == .closing)
+                    }.panel()
+                    Text(bluetooth.status).font(.footnote).foregroundStyle(.secondary)
+                        .frame(maxWidth: .infinity, alignment: .leading).padding(.horizontal, 8)
+                    if bluetooth.state == .unauthorized {
+                        Button("打开系统设置") {
+                            if let url = URL(string: UIApplication.openSettingsURLString) { openURL(url) }
                         }
                     }
-                }
-                .padding(20)
-                .frame(maxWidth: 560)
-                .frame(maxWidth: .infinity)
+                    soundPanel
+                    HStack {
+                        Button { showingDiagnostics = true } label: {
+                            Label("蓝牙诊断", systemImage: "waveform.path.ecg")
+                        }
+                        Spacer()
+                        NavigationLink {
+                            widgetHelp
+                        } label: {
+                            Label("桌面小组件", systemImage: "rectangle.grid.2x2")
+                        }
+                    }.font(.subheadline.bold()).padding(.horizontal, 6)
+                }.padding(19).frame(maxWidth: 580).frame(maxWidth: .infinity)
             }
-            .background(Color(uiColor: .systemGroupedBackground))
+            .background {
+                ZStack {
+                    Color(uiColor: .systemGroupedBackground)
+                    LinearGradient(colors: [.mint.opacity(0.32), .cyan.opacity(0.12), .indigo.opacity(0.22)],
+                                   startPoint: .topLeading, endPoint: .bottomTrailing)
+                    Circle().fill(.cyan.opacity(0.24)).blur(radius: 62).offset(x: 150, y: -145)
+                }.ignoresSafeArea()
+            }
             .navigationTitle("Galaxy Buds 中文助手")
             .navigationBarTitleDisplayMode(.inline)
-            .toolbar {
-                ToolbarItem(placement: .topBarTrailing) {
-                    Button {
-                        showingDiagnostics = true
-                    } label: {
-                        Image(systemName: "waveform.path")
-                    }
-                    .accessibilityLabel("蓝牙诊断")
-                }
-            }
-            .sheet(isPresented: $showingDiagnostics) {
-                DiagnosticsView(bluetooth: bluetooth)
-            }
+            .sheet(isPresented: $showingDiagnostics) { DiagnosticsView(bluetooth: bluetooth) }
         }
         .tint(accent)
         .onChange(of: scenePhase) { _, phase in
@@ -78,73 +83,96 @@ struct DashboardView: View {
         }
     }
 
-    private var canRefresh: Bool {
-        bluetooth.state == .poweredOn && !bluetooth.reading && bluetooth.link != .closing
+    private func batteryGauge(_ part: BatteryPart) -> some View {
+        let value = bluetooth.levels[part]
+        let color = (value ?? 100) < 15 ? Color.orange : accent
+        return VStack(spacing: 9) {
+            ZStack {
+                Circle().stroke(.secondary.opacity(0.15), lineWidth: 6)
+                if let value {
+                    Circle().trim(from: 0, to: CGFloat(value) / 100)
+                        .stroke(color.gradient, style: StrokeStyle(lineWidth: 6, lineCap: .round))
+                        .rotationEffect(.degrees(-90))
+                        .animation(.smooth, value: value)
+                }
+                Text(value.map { "\($0)%" } ?? "暂不可用")
+                    .font(value == nil ? .caption : .title3.bold()).monospacedDigit()
+                    .lineLimit(1).minimumScaleFactor(0.48).padding(7)
+                    .contentTransition(.numericText())
+            }.aspectRatio(1, contentMode: .fit).frame(maxWidth: 106)
+            Text(part.rawValue).font(.subheadline.weight(.medium))
+            if let source = bluetooth.batterySource[part] {
+                Text(source).font(.caption2).foregroundStyle(.secondary)
+            }
+        }.frame(maxWidth: .infinity).accessibilityElement(children: .combine)
     }
 
-    private var connectionCard: some View {
-        VStack(alignment: .leading, spacing: 12) {
-            Image(systemName: "earbuds.case")
-                .font(.system(size: 36, weight: .regular))
-                .foregroundStyle(accent)
-                .accessibilityHidden(true)
-            Text(bluetooth.deviceName ?? "Galaxy Buds FE")
-                .font(.title2.bold())
-                .fixedSize(horizontal: false, vertical: true)
-            HStack(alignment: .firstTextBaseline, spacing: 8) {
-                Circle()
-                    .fill(bluetooth.link == .connected ? Color.green : accent)
-                    .frame(width: 7, height: 7)
-                    .accessibilityHidden(true)
-                Text(bluetooth.link.title)
-                    .font(.subheadline.weight(.medium))
-                Spacer()
-                if bluetooth.scanning || bluetooth.reading {
-                    ProgressView()
-                        .accessibilityLabel(bluetooth.reading ? "正在读取" : "正在扫描")
-                }
-            }
-            Text(bluetooth.radioStatus)
-                .font(.footnote)
-                .foregroundStyle(.secondary)
-        }
-        .frame(maxWidth: .infinity, alignment: .leading)
-        .padding(20)
-        .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 22))
-    }
-
-    private func batteryRow(_ part: BatteryPart) -> some View {
-        let level = bluetooth.levels[part]
-        return HStack(spacing: 12) {
-            Image(systemName: part.icon)
-                .font(.system(size: 18, weight: .medium))
-                .frame(width: 38, height: 38)
-                .foregroundStyle(accent)
-                .background(accent.opacity(0.10), in: RoundedRectangle(cornerRadius: 10))
-                .accessibilityHidden(true)
-
-            VStack(alignment: .leading, spacing: 4) {
-                Text(part.rawValue)
-                    .font(.body.weight(.medium))
-                if let source = bluetooth.batterySource[part] {
-                    Text(source)
-                        .font(.caption)
-                        .foregroundStyle(.secondary)
-                }
-            }
-            Spacer()
-            if let level {
-                Text("\(level)%")
-                    .font(.title3.weight(.semibold).monospacedDigit())
-                    .foregroundStyle(level < 15 ? Color.orange : Color.primary)
+    private var soundPanel: some View {
+        VStack(alignment: .leading, spacing: 15) {
+            Text("噪声控制").font(.headline)
+            HStack(spacing: 6) {
+                mode(.anc, "waveform")
+                mode(.off, "power")
+                mode(.ambient, "ear")
+            }.disabled(!bluetooth.canControl)
+            if bluetooth.canControl || bluetooth.pendingSound != nil {
+                strength("降噪强度", [.ancLow, .ancHigh], ["低", "高"])
+                strength("环境音量", [.quiet, .normal, .loud], ["弱", "中", "强"])
+                Text(bluetooth.controlMessage ?? "先选择模式，再调节对应强度。请以实际听感为准。")
+                    .font(.footnote).foregroundStyle(.secondary)
             } else {
-                Text("暂不可用")
-                    .font(.subheadline)
-                    .foregroundStyle(.secondary)
+                Text(bluetooth.reading ? "正在检测控制通道…" : "尚未发现耳机可用的控制通道。仅收到电量广播时，可长按耳机切换模式。")
+                    .font(.footnote).foregroundStyle(.secondary)
+                Button("重新检测控制通道", action: bluetooth.refresh)
+                    .disabled(bluetooth.state != .poweredOn || bluetooth.reading)
+            }
+        }.panel()
+    }
+
+    private func mode(_ command: Sound, _ icon: String) -> some View {
+        Button { bluetooth.send(command) } label: {
+            VStack(spacing: 7) {
+                Image(systemName: icon).font(.title3)
+                Text(command.rawValue).font(.subheadline.weight(.medium))
+            }.frame(maxWidth: .infinity, minHeight: 64)
+        }.buttonStyle(.bordered).buttonBorderShape(.roundedRectangle(radius: 18))
+    }
+
+    private func strength(_ title: String, _ commands: [Sound], _ labels: [String]) -> some View {
+        HStack {
+            Text(title).font(.subheadline)
+            Spacer()
+            ForEach(commands.indices, id: \.self) { index in
+                Button(labels[index]) { bluetooth.send(commands[index]) }
+                    .buttonStyle(.bordered).disabled(!bluetooth.canControl)
             }
         }
-        .padding(.vertical, 11)
-        .accessibilityElement(children: .combine)
+    }
+
+    private var widgetHelp: some View {
+        List {
+            Section("电量共享") {
+                Text(Reading.defaults == nil ? "共享权限未启用" : "主应用已获得共享权限")
+                Text("主应用和小组件签名时需使用同一个应用组。")
+                Text(Reading.group).font(.footnote.monospaced()).textSelection(.enabled)
+            }
+            Section("添加到主屏幕") {
+                Text("长按主屏幕空白处，轻点「编辑」和「添加小组件」，搜索「耳机电量」并选择尺寸。")
+                Text("小组件显示上次读取的数据和时间。打开助手刷新后，系统会安排更新。")
+            }
+        }.navigationTitle("桌面小组件")
+    }
+}
+
+private extension View {
+    @ViewBuilder func panel() -> some View {
+        let shape = RoundedRectangle(cornerRadius: 28, style: .continuous)
+        let card = padding(18).frame(maxWidth: .infinity, alignment: .leading)
+        if #available(iOS 26.0, *) {
+            card.glassEffect(.regular, in: shape)
+        } else {
+            card.background(.regularMaterial, in: shape)
+        }
     }
 }
 

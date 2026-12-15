@@ -152,4 +152,10 @@ precondition(BatteryDescription.identifiedLevels([(.left, 5), (.left, 22), (.mai
 precondition(AdvertisementDecoder.identity(localName: "XExU", peripheralName: nil, manufacturer: nil).model == .unknown)
 precondition(BudsModel.detect(modelNumber: "SM-R420").id != "budsfe")
 
-print("Galaxy Buds FE 广播和 GATT 电量解析测试通过")
+precondition(hex(Sound.off.frame) == "FD 04 00 78 00 F0 81 DD")
+precondition(hex(Sound.anc.frame) == "FD 04 00 78 01 D1 91 DD")
+precondition(hex(Sound.ambient.frame) == "FD 04 00 78 02 B2 A1 DD")
+for command in Sound.allCases {
+    precondition(FrameCodec.decode(command.frame) != nil)
+}
+print("广播、GATT 电量和声音控制帧测试通过")

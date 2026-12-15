@@ -1,4 +1,5 @@
 import Combine
+import WidgetKit
 import CoreBluetooth
 import Foundation
 
@@ -19,6 +20,7 @@ struct NearbyDevice: Identifiable {
 
 final class BluetoothMonitor: NSObject, ObservableObject {
     private enum UUIDs {
+        static let control = CBUUID(string: "A7A48311-19C6-491B-AEA6-7EA92B8F043A")
         static let battery = CBUUID(string: "180F")
         static let level = CBUUID(string: "2A19")
         static let format = CBUUID(string: "2904")
@@ -52,6 +54,34 @@ final class BluetoothMonitor: NSObject, ObservableObject {
     @Published private(set) var batterySource: [BatteryPart: String] = [:]
     @Published private(set) var status = "打开充电盒，将耳机靠近 iPhone。"
     @Published var captureAll = false
+    @Published private(set) var controlMessage: String?
+    @Published private(set) var pendingSound: Sound?
+    @Published private var control: CBCharacteristic?
+    private var lastShared: Date?
+
+    var canControl: Bool {
+        link == .connected && trustedTarget && selectedID == active?.identifier &&
+            !reading && control != nil && pendingSound == nil
+    }
+
+    private func resetControl() {
+        control = nil
+        pendingSound = nil
+        controlMessage = nil
+    }
+
+    func send(_ command: Sound) {
+        guard canControl, let active, let control, active.state == .connected else { return }
+        let response = control.properties.contains(.write)
+        guard response || active.canSendWriteWithoutResponse else {
+            controlMessage = "蓝牙繁忙，请稍后再试。"
+            return
+        }
+        if response { pendingSound = command }
+        controlMessage = response ? "正在发送\(command.rawValue)…" : "已发送\(command.rawValue)，耳机未回报模式。"
+        log("发送声音控制", active.identifier, ["操作": command.rawValue, "帧": BudsFrame.hex(command.frame)])
+        active.writeValue(command.frame, for: control, type: response ? .withResponse : .withoutResponse)
+    }
 
     private var central: CBCentralManager!
     private var peripherals: [UUID: CBPeripheral] = [:]
@@ -281,6 +311,7 @@ final class BluetoothMonitor: NSObject, ObservableObject {
     }
 
     private func inspect(_ peripheral: CBPeripheral) {
+        resetControl()
         reading = true
         status = "正在查找 GATT 服务和可识别的电池电量。"
         pendingServices.removeAll()
@@ -335,6 +366,13 @@ final class BluetoothMonitor: NSObject, ObservableObject {
                 sources[part] = "GATT 电池服务"
             }
         }
+        let now = Date()
+        if !current.isEmpty, levels != current || now.timeIntervalSince(lastShared ?? .distantPast) >= 300,
+           Reading.defaults != nil {
+            Reading(date: now, left: current[.left], right: current[.right], box: current[.chargingCase]).save()
+            lastShared = now
+            WidgetCenter.shared.reloadTimelines(ofKind: "BudsBattery")
+        }
         if levels != current { levels = current }
         if batterySource != sources { batterySource = sources }
     }
@@ -344,6 +382,7 @@ final class BluetoothMonitor: NSObject, ObservableObject {
         connectionDeadline?.cancel()
         finishRead()
         peripheral.delegate = nil
+        resetControl()
         active = nil
         if selectedID == nil { deviceName = nil }
         descriptions.removeAll()
@@ -385,6 +424,7 @@ extension BluetoothMonitor: CBCentralManagerDelegate {
             connectionDeadline?.cancel()
             finishRead()
             active?.delegate = nil
+            resetControl()
             active = nil
             deviceName = nil
             selectedID = nil
@@ -456,6 +496,13 @@ extension BluetoothMonitor: CBCentralManagerDelegate {
 }
 
 extension BluetoothMonitor: CBPeripheralDelegate {
+    func peripheral(_ peripheral: CBPeripheral, didWriteValueFor characteristic: CBCharacteristic, error: Error?) {
+        guard active === peripheral, characteristic === control, let command = pendingSound else { return }
+        pendingSound = nil
+        controlMessage = error == nil ? "\(command.rawValue)已写入，耳机未回报模式。" : "写入失败，请重新检测控制通道。"
+        log("声音控制写入结果", peripheral.identifier, ["操作": command.rawValue, "结果": error?.localizedDescription ?? "写入成功"])
+    }
+
     func peripheral(_ peripheral: CBPeripheral, didDiscoverServices error: Error?) {
         guard active?.identifier == peripheral.identifier, reading else { return }
         if let error {
@@ -492,6 +539,11 @@ extension BluetoothMonitor: CBPeripheralDelegate {
             ])
 
             let isBattery = service.uuid == UUIDs.battery && characteristic.uuid == UUIDs.level
+            if service.uuid == UUIDs.samsung, characteristic.uuid == UUIDs.control,
+               characteristic.properties.contains(.write) || characteristic.properties.contains(.writeWithoutResponse) {
+                control = characteristic
+                log("发现可写声音控制通道", peripheral.identifier)
+            }
             let isModel = service.uuid == UUIDs.information && characteristic.uuid == UUIDs.model
             let isFirmware = service.uuid == UUIDs.information && characteristic.uuid == UUIDs.firmware
             if isBattery { batteryCharacteristics.insert(key) }
