@@ -1,0 +1,155 @@
+import Foundation
+
+func data(_ s: String) -> Data { Data(s.split(separator: " ").map { UInt8($0, radix: 16)! }) }
+func hex(_ d: Data) -> String { d.map { String(format: "%02X", $0) }.joined(separator: " ") }
+
+// nRF Connect displays the company identifier separately from the payload.
+let feFrame = data("75 00 42 09 81 02 14 15 03 21 01 09 52 17 01 4B 05 3C 8B 49 00 00 00 00 FA 00 00 B2 7E AA A5 4D 00 4E 64 64 00 01 44")
+let feIdentity = AdvertisementDecoder.identity(localName: nil, peripheralName: nil, manufacturer: feFrame)
+precondition(feIdentity.model.id == "budsfe" && feIdentity.manufacturerID == 0x0075 && feIdentity.likelyBuds)
+precondition(AdvertisementDecoder.identity(localName: "My earbuds", peripheralName: "Galaxy Buds FE", manufacturer: nil).model.id == "budsfe")
+precondition(AdvertisementDecoder.identity(localName: "Buds FE", peripheralName: nil, manufacturer: nil).model.id == "budsfe")
+precondition(AdvertisementDecoder.identity(localName: nil, peripheralName: nil, manufacturer: data("75 00 01 02")).likelyBuds == false)
+precondition(BudsModel.detect(modelNumber: "SM-R400N").id == "budsfe")
+precondition(AdvertisementDecoder.modelColorID(feFrame) == 0x014B)
+let feBattery = AdvertisementDecoder.decode(feFrame)
+precondition(feBattery?.caseLevel == 78 && feBattery?.a == 100 && feBattery?.b == 100)
+var feWithoutCase = feFrame
+feWithoutCase[33] = 0x65
+feWithoutCase[34] = 0x63
+feWithoutCase[35] = 0x62
+let partialFE = AdvertisementDecoder.decode(feWithoutCase)
+precondition(partialFE?.caseLevel == nil && partialFE?.a == 99 && partialFE?.b == 98)
+
+let feModel = feIdentity.model
+precondition(feModel.controlPeerIndex(names: ["Galaxy Buds3 FE", "Galaxy Buds FE"], selectedName: "Buds FE") == 1)
+precondition(feModel.controlPeerIndex(names: ["Buds FE", "Galaxy Buds FE"], selectedName: "Buds FE") == 0)
+precondition(feModel.controlPeerIndex(names: ["Buds FE", "Buds FE"], selectedName: "Buds FE") == nil)
+precondition(feModel.controlPeerIndex(names: ["Galaxy Buds3 FE", nil], selectedName: "Buds FE") == nil)
+precondition(feModel.controlPeerIndex(names: ["Buds FE"], selectedName: "Studio earbuds") == nil)
+
+// Real 39-byte merged advertisement + scan response from the inspected Buds3 Pro.
+let frame = data("75 00 42 09 81 02 14 15 03 21 01 08 A2 0C 01 54 06 3C 00 00 00 00 00 00 00 00 00 5A 1E 77 C3 08 00 2C 58 58 00 03 14")
+let token = data("5A 1E 77 C3 08 00")
+
+precondition(frame.count == 39)
+precondition(AdvertisementDecoder.isBudsFrame(frame))
+precondition(AdvertisementDecoder.learnedToken(from: frame) == token)
+
+let full = AdvertisementDecoder.decode(frame)!
+precondition(full.caseLevel == 44 && full.a == 88 && full.b == 88)
+precondition(full.status == 0x00)
+precondition(full.suffix == [0x00, 0x03, 0x14])
+precondition(full.token == token)
+precondition(full.batteryCount == 3 && !full.partial && full.hasBatteryValues)
+precondition(full.validBatteryCount == 3)
+precondition(full.rawValues == [44, 88, 88])
+
+// Bit-7 charging is an unverified diagnostics candidate only.
+precondition(AdvertisementDecoder.chargingCandidate(0x2C) == nil)
+precondition(AdvertisementDecoder.chargingCandidate(0xFF) == nil)
+precondition(AdvertisementDecoder.chargingCandidate(0x80) == 0)
+precondition(AdvertisementDecoder.chargingCandidate(0xE4) == 100)
+precondition(AdvertisementDecoder.chargingCandidate(0xE5) == nil)
+
+// Each percentage is independently optional; >100 is "unavailable", not a flag.
+for index in [33, 34, 35] {
+    var b = [UInt8](frame); b[index] = 255
+    let p = AdvertisementDecoder.decode(Data(b))!
+    let values = [p.caseLevel, p.a, p.b]
+    precondition(values[index - 33] == nil)
+    precondition(p.validBatteryCount == 2)
+    for other in 0..<3 where other != index - 33 { precondition(values[other] != nil) }
+}
+
+var b = [UInt8](frame)
+b[33] = 255; b[35] = 255
+let leftOnly = AdvertisementDecoder.decode(Data(b))!
+precondition(leftOnly.caseLevel == nil && leftOnly.a == 88 && leftOnly.b == nil)
+b[34] = 0
+precondition(AdvertisementDecoder.decode(Data(b))?.a == 0)
+b[34] = 255
+let none = AdvertisementDecoder.decode(Data(b))!
+precondition(none.a == nil && none.b == nil && none.caseLevel == nil && !none.hasBatteryValues)
+precondition(none.validBatteryCount == 0)
+
+// A raw byte of 0x80|percent stays "unavailable" for the real values and only
+// shows up as a charging candidate in diagnostics.
+var charging = [UInt8](frame)
+charging[34] = 0xE4
+let candidateFrame = AdvertisementDecoder.decode(Data(charging))!
+precondition(candidateFrame.a == nil && candidateFrame.validBatteryCount == 2)
+precondition(candidateFrame.rawValues == [44, 0xE4, 88])
+precondition(AdvertisementDecoder.chargingCandidate(candidateFrame.rawValues[1]) == 100)
+
+// Advertising-only frame: still recognised as Buds, but no battery block.
+let advertisingOnly = Data(frame.prefix(26))
+precondition(AdvertisementDecoder.isBudsFrame(advertisingOnly))
+precondition(AdvertisementDecoder.decode(advertisingOnly) == nil)
+precondition(AdvertisementDecoder.learnedToken(from: advertisingOnly) == nil)
+
+// Learned identity finds the same block when the blob is shifted or reordered.
+let shifted = Data(frame.prefix(26)) + Data([0xAA, 0xBB]) + Data(frame[26...])
+precondition(shifted.count == 41)
+let shiftedDecoded = AdvertisementDecoder.decode(shifted, tokens: [token])!
+precondition(shiftedDecoded.caseLevel == 44 && shiftedDecoded.a == 88 && shiftedDecoded.b == 88)
+precondition(shiftedDecoded.frameLength == 41 && shiftedDecoded.batteryCount == 3)
+precondition(AdvertisementDecoder.decode(shifted) == nil)
+
+// A coincidental token match in the advertising tail must not hide the real
+// block near the end of the blob.
+let earlyToken = Data(frame.prefix(15)) + token + Data(frame[21...])
+precondition(earlyToken.count == 39)
+let earlyDecoded = AdvertisementDecoder.decode(earlyToken, tokens: [token])!
+precondition(earlyDecoded.caseLevel == 44 && earlyDecoded.a == 88 && earlyDecoded.b == 88)
+precondition(earlyDecoded.batteryCount == 3)
+
+// Bootstrapping without a learned token: a shortened scan response keeps the
+// block at the observed offset and still decodes the values it carries.
+let oneValueFrame = Data(frame.prefix(26)) + data("00") + token + data("2C") + data("00 03 14")
+precondition(oneValueFrame.count == 37)
+let oneValue = AdvertisementDecoder.decode(oneValueFrame)!
+precondition(oneValue.caseLevel == 44 && oneValue.a == nil && oneValue.b == nil)
+precondition(oneValue.batteryCount == 1 && oneValue.partial && oneValue.token == token)
+
+let twoValueFrame = Data(frame.prefix(26)) + data("00") + token + data("2C 58") + data("00 03 14")
+precondition(twoValueFrame.count == 38)
+let twoValues = AdvertisementDecoder.decode(twoValueFrame)!
+precondition(twoValues.caseLevel == 44 && twoValues.a == 88 && twoValues.b == nil)
+precondition(twoValues.batteryCount == 2 && twoValues.partial && twoValues.token == token)
+
+// A learned identity also wins when the trailing bytes are not the known
+// 00 03 14 suffix; the decoder must not drop the frame because of it.
+let otherSuffix = Data(frame.prefix(26)) + data("00") + token + data("2C 58 58") + data("01 07 22")
+let tolerant = AdvertisementDecoder.decode(otherSuffix, tokens: [token])!
+precondition(tolerant.caseLevel == 44 && tolerant.a == 88 && tolerant.b == 88)
+precondition(tolerant.suffix == [0x01, 0x07, 0x22])
+precondition(AdvertisementDecoder.decode(otherSuffix) == nil)
+
+// Without a learned identity only the canonical block positions are accepted.
+for n in 0..<frame.count { precondition(AdvertisementDecoder.decode(Data(frame.prefix(n))) == nil) }
+b = [UInt8](frame); b[36] = 1
+precondition(AdvertisementDecoder.decode(Data(b)) == nil)
+precondition(AdvertisementDecoder.decode(frame + Data([0])) == nil)
+precondition(AdvertisementDecoder.decode(data("75 00 42 09 81 02 14 15 03 21 02 08 A2 0C 01 54 06 3C 00 00 00 00 00 00 00 00 00 5A 1E 77 C3 08 00 2C 58 58 00 03 14")) == nil)
+precondition(!AdvertisementDecoder.isBudsFrame(data("4C 00 42 09 81 02 14 15 03 21 01")))
+precondition(!AdvertisementDecoder.isBudsFrame(Data()))
+
+// Standard GATT battery roles are interpreted independently of Samsung advertisements.
+let left = BatteryDescription(presentationFormat: data("04 00 AD 27 01 0D 01"))
+let right = BatteryDescription(presentationFormat: data("04 00 AD 27 01 0E 01"))
+let main = BatteryDescription(presentationFormat: data("04 00 AD 27 01 06 01"))
+precondition(left == .left && right == .right && main == .main)
+precondition(BatteryDescription(presentationFormat: data("04 00 AD 27 00 0D 01")) == nil)
+precondition(BatteryDescription.level(from: data("00")) == 0)
+precondition(BatteryDescription.level(from: data("64")) == 100)
+precondition(BatteryDescription.level(from: data("65")) == nil)
+precondition(BatteryDescription.level(from: data("32 00")) == nil)
+precondition(BatteryDescription.identifiedLevels([(.left, 42), (.right, 63), (.main, 85)])
+             == [.left: 42, .right: 63, .chargingCase: 85])
+precondition(BatteryDescription.identifiedLevels([(.main, 85)]).isEmpty)
+precondition(BatteryDescription.identifiedLevels([(.left, 5), (.left, 22), (.main, 85)]) == [:])
+precondition(AdvertisementDecoder.identity(localName: "XExU", peripheralName: nil, manufacturer: nil).model == .unknown)
+precondition(BudsModel.detect(modelNumber: "SM-R420").id != "budsfe")
+
+print("Galaxy Buds FE 广播和 GATT 电量解析测试通过")
