@@ -1,4 +1,4 @@
-name: 构建未签名 IPA
+name: 构建待重签 IPA
 
 on:
   push:
@@ -41,29 +41,39 @@ jobs:
         run: |
           app=build/DerivedData/Build/Products/Release-iphoneos/GalaxyBuds.app
           test -x "$app/GalaxyBuds"
-          test ! -d "$app/_CodeSignature"
           test ! -f "$app/embedded.mobileprovision"
           test "$(plutil -extract CFBundleDisplayName raw -o - "$app/Info.plist")" = "Galaxy Buds"
           plutil -extract NSBluetoothAlwaysUsageDescription raw -o - "$app/Info.plist" > /dev/null
           lipo -verify_arch arm64 "$app/GalaxyBuds"
           widget="$app/PlugIns/BudsWidget.appex"
           test -x "$widget/BudsWidget"
+          test ! -f "$widget/embedded.mobileprovision"
           lipo -verify_arch arm64 "$widget/BudsWidget"
           mkdir -p build/package/Payload
           cp Buds.entitlements build/package/Signing.entitlements
           cp -R "$app" build/package/Payload/
+          command -v ldid || brew install ldid
+          packaged_app=build/package/Payload/GalaxyBuds.app
+          packaged_widget="$packaged_app/PlugIns/BudsWidget.appex/BudsWidget"
+          expected_group="$(/usr/libexec/PlistBuddy -c 'Print :com.apple.security.application-groups:0' Buds.entitlements)"
+          for executable in "$packaged_widget" "$packaged_app/GalaxyBuds"; do
+            ldid -SBuds.entitlements "$executable"
+            ldid -e "$executable" > build/package/Embedded.entitlements
+            embedded_group="$(/usr/libexec/PlistBuddy -c 'Print :com.apple.security.application-groups:0' build/package/Embedded.entitlements)"
+            test "$embedded_group" = "$expected_group"
+          done
           cd build/package
-          zip -qry GalaxyBuds-unsigned.ipa Payload
-          unzip -tq GalaxyBuds-unsigned.ipa
-          unzip -p GalaxyBuds-unsigned.ipa Payload/GalaxyBuds.app/Info.plist | plutil -lint -
-          shasum -a 256 GalaxyBuds-unsigned.ipa >> "$GITHUB_STEP_SUMMARY"
+          zip -qry GalaxyBuds-resign.ipa Payload
+          unzip -tq GalaxyBuds-resign.ipa
+          unzip -p GalaxyBuds-resign.ipa Payload/GalaxyBuds.app/Info.plist | plutil -lint -
+          shasum -a 256 GalaxyBuds-resign.ipa >> "$GITHUB_STEP_SUMMARY"
 
-      - name: 上传未签名 IPA
+      - name: 上传待重签 IPA
         uses: actions/upload-artifact@v7.0.2
         with:
-          name: GalaxyBuds-unsigned
+          name: GalaxyBuds-resign
           path: |
-            build/package/GalaxyBuds-unsigned.ipa
+            build/package/GalaxyBuds-resign.ipa
             build/package/Signing.entitlements
           if-no-files-found: error
           retention-days: 30

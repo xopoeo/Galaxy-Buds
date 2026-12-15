@@ -8,9 +8,20 @@ struct Reading: Codable {
 
     static var group: String {
         let original = "group.io.github.xopoeo.galaxybuds"
-        let declared = Bundle.main.object(forInfoDictionaryKey: "ALTAppGroups") as? [String] ?? []
-        if declared.count == 1, let mapped = declared.first, mapped.hasPrefix("group.") { return mapped }
+        // Prefer the host app's mapping so both processes use the same container.
+        for bundle in [containingApp, Bundle.main].compactMap({ $0 }) {
+            let declared = bundle.object(forInfoDictionaryKey: "ALTAppGroups") as? [String] ?? []
+            if let mapped = declared.first(where: { $0.hasPrefix("group.") }) {
+                return mapped
+            }
+        }
         return original
+    }
+
+    private static var containingApp: Bundle? {
+        let url = Bundle.main.bundleURL
+        guard url.pathExtension == "appex" else { return nil }
+        return Bundle(url: url.deletingLastPathComponent().deletingLastPathComponent())
     }
     static var defaults: UserDefaults? {
         guard FileManager.default.containerURL(forSecurityApplicationGroupIdentifier: group) != nil else { return nil }

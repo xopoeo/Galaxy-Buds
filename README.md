@@ -8,11 +8,11 @@
 
 ## 下载和安装
 
-1. 打开 [GitHub Actions](https://github.com/xopoeo/Galaxy-Buds/actions/workflows/build.yml)，选择最新一次成功的「构建未签名 IPA」。也可以从工作流页面手动运行。
-2. 登录 GitHub 后下载 `GalaxyBuds-unsigned`，解压得到 `GalaxyBuds-unsigned.ipa`。
+1. 打开 [GitHub Actions](https://github.com/xopoeo/Galaxy-Buds/actions/workflows/build.yml)，选择最新一次成功的「构建待重签 IPA」。也可以从工作流页面手动运行。
+2. 登录 GitHub 后下载 `GalaxyBuds-resign`，解压得到 `GalaxyBuds-resign.ipa`。
 3. 在全能签导入 IPA，使用你已有且适用于这台 iPhone 的证书和描述文件签名，然后安装。
 
-GitHub Actions 使用 Xcode 27 编译真机版本。IPA 在构建阶段为未签名状态。
+GitHub Actions 使用 Xcode 27 编译真机版本。打包时使用临时签名将 App Group 权限嵌入主应用和小组件，安装前需用你的证书和描述文件重签。
 
 ## 电量和连接状态
 
@@ -27,7 +27,7 @@ GitHub Actions 使用 Xcode 27 编译真机版本。IPA 在构建阶段为未签
 
 ## 桌面小组件
 
-应用内含小号和中号 WidgetKit 桌面组件。使用全能签时保留 PlugIns/BudsWidget.appex，为主应用和扩展分别匹配描述文件，两者均需授权 Buds.entitlements 中的应用组 group.io.github.xopoeo.galaxybuds。未签名包在重签时需要为两个目标添加这项权限。打开应用的「桌面小组件」查看主应用权限状态。组件显示上次读取时间，系统决定刷新时机。
+应用内含小号和中号 WidgetKit 桌面组件。使用全能签时保留 PlugIns/BudsWidget.appex。主应用和扩展的最终签名必须能访问同一个应用组。IPA 已内嵌 group.io.github.xopoeo.galaxybuds。若签名工具通过 ALTAppGroups 写入映射，组件也会读取主应用的映射。打开应用的「桌面小组件」查看主应用的共享容器状态。组件显示上次读取时间，系统决定刷新时机。
 
 ## 导出日志
 

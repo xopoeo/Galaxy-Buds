@@ -191,7 +191,7 @@ struct DashboardView: View {
     private var widgetHelp: some View {
         List {
             Section("电量共享") {
-                Text(Reading.defaults == nil ? "当前签名缺少应用组权限" : "主应用已获得共享权限")
+                Text(Reading.defaults == nil ? "主应用无法访问共享容器" : "主应用可访问共享容器")
                 Text("用全能签安装时请保留小组件扩展，并为主应用和扩展使用均包含下方应用组的描述文件。")
                 Text(Reading.group).font(.footnote.monospaced()).textSelection(.enabled)
             }
