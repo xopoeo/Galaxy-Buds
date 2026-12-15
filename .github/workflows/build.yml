@@ -44,11 +44,11 @@ jobs:
           test ! -f "$app/embedded.mobileprovision"
           test "$(plutil -extract CFBundleDisplayName raw -o - "$app/Info.plist")" = "Galaxy Buds"
           plutil -extract NSBluetoothAlwaysUsageDescription raw -o - "$app/Info.plist" > /dev/null
-          lipo -verify_arch arm64 "$app/GalaxyBuds"
+          test "$(lipo -archs "$app/GalaxyBuds")" = arm64
           widget="$app/PlugIns/BudsWidget.appex"
           test -x "$widget/BudsWidget"
           test ! -f "$widget/embedded.mobileprovision"
-          lipo -verify_arch arm64 "$widget/BudsWidget"
+          test "$(lipo -archs "$widget/BudsWidget")" = arm64
           mkdir -p build/package/Payload
           cp Buds.entitlements build/package/Signing.entitlements
           cp -R "$app" build/package/Payload/
