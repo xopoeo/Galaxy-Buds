@@ -1,4 +1,5 @@
 import Combine
+import AVFoundation
 import WidgetKit
 import CoreBluetooth
 import Foundation
@@ -58,9 +59,75 @@ final class BluetoothMonitor: NSObject, ObservableObject {
     @Published private(set) var pendingSound: Sound?
     @Published private var control: CBCharacteristic?
     private var lastShared: Date?
+    private var foreground = true
+    private var scheduledRefresh: DispatchWorkItem?
+    @Published private(set) var lastReading = Reading.cached?.date
+    @Published private(set) var audioRouted = false
+    @Published var refreshInterval = UserDefaults.standard.object(forKey: "refreshInterval") as? Int ?? 300 {
+        didSet {
+            UserDefaults.standard.set(refreshInterval, forKey: "refreshInterval")
+            scheduleRefresh()
+        }
+    }
+
+    var connectionSummary: String {
+        if audioRouted { return "音频正在输出到 Buds FE" }
+        if link != .idle { return link.title }
+        if lastBroadcast != nil { return "已识别 Buds FE · 广播电量" }
+        return scanning ? "正在查找耳机" : "等待耳机广播"
+    }
+
+    @Published private var lastBroadcast: Date?
+    private var vendorPeers: [UUID: (peripheral: CBPeripheral, seen: Date)] = [:]
+
+    func updateAudioRoute() {
+        let routed = AVAudioSession.sharedInstance().currentRoute.outputs.contains {
+            [.bluetoothA2DP, .bluetoothHFP, .bluetoothLE].contains($0.portType) &&
+                Self.matchesTarget($0.portName)
+        }
+        if audioRouted != routed { audioRouted = routed }
+    }
+
+    private func scheduleRefresh() {
+        scheduledRefresh?.cancel()
+        guard foreground, state == .poweredOn, refreshInterval > 0 else { return }
+        let task = DispatchWorkItem { [weak self] in
+            guard let self else { return }
+            if !self.scanning && !self.reading && self.pendingSound == nil { self.refresh() }
+            self.scheduleRefresh()
+        }
+        scheduledRefresh = task
+        DispatchQueue.main.asyncAfter(deadline: .now() + Double(refreshInterval), execute: task)
+    }
+
+    func detectControls() {
+        guard state == .poweredOn, pendingSound == nil else { return }
+        if link == .idle {
+            var peers = central.retrieveConnectedPeripherals(withServices: [UUIDs.samsung])
+            let tracked = Set(peers.map(\.identifier))
+            let cutoff = Date().addingTimeInterval(-30)
+            peers += vendorPeers.values.filter { $0.seen > cutoff && !tracked.contains($0.peripheral.identifier) }.map(\.peripheral)
+            let model = BudsModel.detect(modelNumber: "SM-R400")
+            if let index = model.controlPeerIndex(names: peers.map(\.name), selectedName: deviceName) {
+                let peer = peers[index]
+                _ = register(peer, advertisedName: peer.name, rssi: nil, samsung: true, modelMatch: true, connectable: true)
+                connect(to: peer.identifier, preservingSelection: true)
+                return
+            }
+            log("控制通道检测", selectedID, ["系统三星服务候选数": String(peers.count)])
+            if let selectedID, let peer = peripherals[selectedID],
+               let candidate = devices.first(where: { $0.id == selectedID && $0.target }) {
+                _ = register(peer, advertisedName: candidate.name, rssi: candidate.rssi, samsung: true,
+                             modelMatch: true, connectable: true)
+                connect(to: selectedID)
+                return
+            }
+        }
+        refresh()
+    }
 
     var canControl: Bool {
-        link == .connected && trustedTarget && selectedID == active?.identifier &&
+        link == .connected && trustedTarget &&
             !reading && control != nil && pendingSound == nil
     }
 
@@ -98,7 +165,6 @@ final class BluetoothMonitor: NSObject, ObservableObject {
     private var selectedID: UUID?
     private var advertisedToken: Data?
     private var broadcastLevels: [BatteryPart: Int] = [:]
-    private var broadcastExpiry: DispatchWorkItem?
     private var suppressAutomaticConnection = false
     private var scanDeadline: DispatchWorkItem?
     private var connectionDeadline: DispatchWorkItem?
@@ -118,6 +184,11 @@ final class BluetoothMonitor: NSObject, ObservableObject {
 
     override init() {
         super.init()
+        if let previous = Reading.cached {
+            levels[.left] = previous.left
+            levels[.right] = previous.right
+            levels[.chargingCase] = previous.box
+        }
         central = CBCentralManager(delegate: self, queue: .main)
     }
 
@@ -134,9 +205,10 @@ final class BluetoothMonitor: NSObject, ObservableObject {
     }
 
     func refresh() {
-        guard state == .poweredOn, !reading else { return }
+        guard state == .poweredOn, !reading, pendingSound == nil else { return }
+        updateAudioRoute()
+        scheduleRefresh()
         broadcastLevels = [:]
-        updateLevels()
         if link == .connected, let active {
             inspect(active)
             beginScan()
@@ -147,11 +219,15 @@ final class BluetoothMonitor: NSObject, ObservableObject {
     }
 
     func resume() {
-        guard state == .poweredOn, !listening else { return }
-        refresh()
+        foreground = true
+        updateAudioRoute()
+        scheduleRefresh()
+        if state == .poweredOn, lastReading == nil, !listening { refresh() }
     }
 
     func pause() {
+        foreground = false
+        scheduledRefresh?.cancel()
         stopScan()
     }
 
@@ -172,11 +248,11 @@ final class BluetoothMonitor: NSObject, ObservableObject {
         central.cancelPeripheralConnection(active)
     }
 
-    func connect(to id: UUID) {
+    func connect(to id: UUID, preservingSelection: Bool = false) {
         guard state == .poweredOn, link == .idle,
               let peripheral = peripherals[id],
               let candidate = devices.first(where: { $0.id == id }) else { return }
-        if candidate.target { select(candidate) }
+        if candidate.target, !preservingSelection || selectedID == nil { select(candidate) }
         guard candidate.connectable else { return }
         active = peripheral
         deviceName = candidate.name
@@ -218,10 +294,10 @@ final class BluetoothMonitor: NSObject, ObservableObject {
         connectAutomatically()
         let deadline = DispatchWorkItem { [weak self] in
             guard let self else { return }
-            self.scanning = false
+            self.stopScan()
             self.log("首轮扫描结束", nil, ["发现数量": String(self.devices.count)])
             if self.link == .idle && self.broadcastLevels.isEmpty {
-                self.status = "未连接 Buds FE。可重新开盖后刷新，或在诊断页查看附近设备。"
+                self.status = "本次未收到电量广播。打开充电盒后可重新刷新。"
             }
         }
         scanDeadline = deadline
@@ -277,11 +353,16 @@ final class BluetoothMonitor: NSObject, ObservableObject {
 
     private func select(_ candidate: NearbyDevice) {
         guard selectedID != candidate.id else { return }
+        if selectedID != nil {
+            levels = [:]
+            batterySource = [:]
+            lastReading = nil
+        }
         selectedID = candidate.id
+        lastBroadcast = nil
         deviceName = candidate.name == "未命名设备" ? "Galaxy Buds FE" : candidate.name
         advertisedToken = nil
         broadcastLevels = [:]
-        broadcastExpiry?.cancel()
         updateLevels()
         log("选择 Buds FE", candidate.id, ["名称": candidate.name])
     }
@@ -296,6 +377,7 @@ final class BluetoothMonitor: NSObject, ObservableObject {
               let token = decoded.token else { return [:] }
         if advertisedToken == nil, selected, decoded.hasBatteryValues { advertisedToken = token }
         guard advertisedToken == token else { return [:] }
+        if lastBroadcast == nil { lastBroadcast = Date() }
         broadcastLevels[.left] = decoded.a
         broadcastLevels[.right] = decoded.b
         broadcastLevels[.chargingCase] = decoded.caseLevel
@@ -306,15 +388,6 @@ final class BluetoothMonitor: NSObject, ObservableObject {
         } else if link == .idle, broadcastLevels.isEmpty {
             status = "已收到耳机广播，电量暂不可用。"
         }
-        broadcastExpiry?.cancel()
-        let expiry = DispatchWorkItem { [weak self] in
-            guard let self else { return }
-            self.broadcastLevels = [:]
-            self.updateLevels()
-            if self.link == .idle { self.status = "近期未收到电量广播。打开充电盒后可刷新。" }
-        }
-        broadcastExpiry = expiry
-        DispatchQueue.main.asyncAfter(deadline: .now() + 45, execute: expiry)
         return ["三星电量区原始值": DiagnosticValue.display(Data(decoded.rawValues))]
     }
 
@@ -375,14 +448,16 @@ final class BluetoothMonitor: NSObject, ObservableObject {
             }
         }
         let now = Date()
-        if !current.isEmpty, levels != current || now.timeIntervalSince(lastShared ?? .distantPast) >= 300,
-           Reading.defaults != nil {
+        if !current.isEmpty, levels != current || (scanning || reading) && now.timeIntervalSince(lastShared ?? .distantPast) >= Double(max(12, refreshInterval)) {
             Reading(date: now, left: current[.left], right: current[.right], box: current[.chargingCase]).save()
             lastShared = now
-            WidgetCenter.shared.reloadTimelines(ofKind: "BudsBattery")
+            lastReading = now
+            if Reading.defaults != nil {
+                WidgetCenter.shared.reloadTimelines(ofKind: "BudsBattery")
+            }
         }
-        if levels != current { levels = current }
-        if batterySource != sources { batterySource = sources }
+        if !current.isEmpty, levels != current { levels = current }
+        if !sources.isEmpty, batterySource != sources { batterySource = sources }
     }
 
     private func finishConnection(_ peripheral: CBPeripheral, error: Error?) {
@@ -423,6 +498,7 @@ final class BluetoothMonitor: NSObject, ObservableObject {
 extension BluetoothMonitor: CBCentralManagerDelegate {
     func centralManagerDidUpdateState(_ central: CBCentralManager) {
         state = central.state
+        scheduleRefresh()
         log("蓝牙状态", nil, ["状态": radioStatus])
         if state == .poweredOn {
             suppressAutomaticConnection = false
@@ -438,7 +514,6 @@ extension BluetoothMonitor: CBCentralManagerDelegate {
             selectedID = nil
             advertisedToken = nil
             broadcastLevels = [:]
-            broadcastExpiry?.cancel()
             trustedTarget = false
             updateLevels()
             link = .idle
@@ -465,6 +540,10 @@ extension BluetoothMonitor: CBCentralManagerDelegate {
             connectable: (advertisementData[CBAdvertisementDataIsConnectable] as? NSNumber)?.boolValue == true
                 || peripheral.state == .connected
         )
+        if candidate.connectable && (serviceIDs.contains(UUIDs.samsung) || serviceData[UUIDs.samsung] != nil) {
+            vendorPeers = vendorPeers.filter { Date().timeIntervalSince($0.value.seen) < 30 }
+            vendorPeers[peripheral.identifier] = (peripheral, Date())
+        }
         connectAutomatically()
         let decodedFields = manufacturer.map { receiveBattery($0, from: candidate) } ?? [:]
 
@@ -472,7 +551,7 @@ extension BluetoothMonitor: CBCentralManagerDelegate {
             let fields = advertisementData.mapValues(DiagnosticValue.display)
             let previous = advertisements[candidate.id]
             let now = Date()
-            if previous?.fields != fields || now.timeIntervalSince(previous?.time ?? .distantPast) >= 3 {
+            if previous?.fields != fields && now.timeIntervalSince(previous?.time ?? .distantPast) >= 2 {
                 advertisements[candidate.id] = (fields, now)
                 var snapshot = fields
                 snapshot["设备名称"] = candidate.name
@@ -600,7 +679,7 @@ extension BluetoothMonitor: CBPeripheralDelegate {
                 if modelCharacteristics.contains(key) {
                     let model = text.trimmingCharacters(in: .controlCharacters.union(.whitespacesAndNewlines))
                     trustedTarget = BudsModel.detect(modelNumber: model).id == "budsfe" || Self.matchesTarget(model)
-                    if trustedTarget && selectedID != peripheral.identifier,
+                    if trustedTarget && selectedID == nil,
                        let candidate = devices.first(where: { $0.id == peripheral.identifier }) {
                         select(candidate)
                     } else if !trustedTarget && selectedID == peripheral.identifier {

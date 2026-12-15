@@ -40,7 +40,7 @@ struct WidgetView: View {
                     Text("前")
                 }.font(.caption2).foregroundStyle(.secondary)
             } else {
-                Text(Reading.defaults == nil ? "未启用共享权限" : "打开助手读取").font(.caption2)
+                Text(Reading.defaults == nil ? "签名缺少 App Group" : "打开 Galaxy Buds 刷新").font(.caption2)
             }
         }
         .containerBackground(for: .widget) {

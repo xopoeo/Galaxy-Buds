@@ -43,10 +43,14 @@ jobs:
           test -x "$app/GalaxyBuds"
           test ! -d "$app/_CodeSignature"
           test ! -f "$app/embedded.mobileprovision"
-          test "$(plutil -extract CFBundleDisplayName raw -o - "$app/Info.plist")" = "Galaxy Buds 中文助手"
+          test "$(plutil -extract CFBundleDisplayName raw -o - "$app/Info.plist")" = "Galaxy Buds"
           plutil -extract NSBluetoothAlwaysUsageDescription raw -o - "$app/Info.plist" > /dev/null
           lipo -verify_arch arm64 "$app/GalaxyBuds"
+          widget="$app/PlugIns/BudsWidget.appex"
+          test -x "$widget/BudsWidget"
+          lipo -verify_arch arm64 "$widget/BudsWidget"
           mkdir -p build/package/Payload
+          cp Buds.entitlements build/package/Signing.entitlements
           cp -R "$app" build/package/Payload/
           cd build/package
           zip -qry GalaxyBuds-unsigned.ipa Payload
@@ -58,6 +62,8 @@ jobs:
         uses: actions/upload-artifact@v7.0.2
         with:
           name: GalaxyBuds-unsigned
-          path: build/package/GalaxyBuds-unsigned.ipa
+          path: |
+            build/package/GalaxyBuds-unsigned.ipa
+            build/package/Signing.entitlements
           if-no-files-found: error
           retention-days: 30

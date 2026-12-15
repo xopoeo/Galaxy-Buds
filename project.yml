@@ -5,7 +5,7 @@ options:
     iOS: "17.0"
 settings:
   base:
-    MARKETING_VERSION: "1.1.0"
+    MARKETING_VERSION: "1.2.0"
     CURRENT_PROJECT_VERSION: "1"
     SWIFT_VERSION: "5.0"
     TARGETED_DEVICE_FAMILY: "1"
@@ -21,7 +21,7 @@ targets:
     info:
       path: build/Info.plist
       properties:
-        CFBundleDisplayName: Galaxy Buds 中文助手
+        CFBundleDisplayName: Galaxy Buds
         CFBundleShortVersionString: "$(MARKETING_VERSION)"
         CFBundleVersion: "$(CURRENT_PROJECT_VERSION)"
         NSBluetoothAlwaysUsageDescription: 用于识别你的 Galaxy Buds FE、读取耳机和充电盒电量，以及记录蓝牙诊断信息。

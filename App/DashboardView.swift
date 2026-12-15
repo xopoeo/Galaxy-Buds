@@ -1,4 +1,6 @@
 import CoreBluetooth
+import AVFoundation
+import Combine
 import SwiftUI
 import UIKit
 
@@ -6,13 +8,36 @@ struct DashboardView: View {
     @ObservedObject var bluetooth: BluetoothMonitor
     @Environment(\.scenePhase) private var scenePhase
     @Environment(\.openURL) private var openURL
-    @State private var showingDiagnostics = false
 
     @Environment(\.colorScheme) private var scheme
     @Environment(\.dynamicTypeSize) private var textSize
     private var accent: Color { scheme == .dark ? .mint : Color(red: 0.02, green: 0.38, blue: 0.41) }
 
     var body: some View {
+        TabView {
+            overview.tabItem { Label("耳机", systemImage: "earbuds") }
+            NavigationStack {
+                ScrollView { soundPanel.padding(19) }
+                    .background(backdrop)
+                    .navigationTitle("噪声控制")
+            }.tabItem { Label("控制", systemImage: "waveform") }
+            DiagnosticsView(bluetooth: bluetooth)
+                .tabItem { Label("诊断", systemImage: "waveform.path.ecg") }
+            NavigationStack {
+                settings
+            }.tabItem { Label("设置", systemImage: "gearshape") }
+        }
+        .tint(accent)
+        .onReceive(NotificationCenter.default.publisher(for: AVAudioSession.routeChangeNotification).receive(on: RunLoop.main)) { _ in
+            bluetooth.updateAudioRoute()
+        }
+        .onChange(of: scenePhase) { _, phase in
+            if phase == .active { bluetooth.resume() }
+            if phase == .background { bluetooth.pause() }
+        }
+    }
+
+    private var overview: some View {
         NavigationStack {
             ScrollView {
                 VStack(spacing: 18) {
@@ -21,20 +46,27 @@ struct DashboardView: View {
                             Text("Galaxy Buds FE").font(.largeTitle.bold())
                             HStack(spacing: 7) {
                                 Circle().fill(bluetooth.levels.isEmpty ? Color.secondary : accent).frame(width: 7)
-                                Text(bluetooth.state == .poweredOn ? bluetooth.link.title : bluetooth.radioStatus)
+                                Text(bluetooth.state == .poweredOn ? bluetooth.connectionSummary : bluetooth.radioStatus)
                                 if bluetooth.scanning || bluetooth.reading { ProgressView().controlSize(.small) }
                             }.font(.subheadline).fixedSize(horizontal: false, vertical: true)
                         }
                         Spacer()
-                        Image(systemName: "earbuds").font(.system(size: 48)).foregroundStyle(accent)
-                            .accessibilityHidden(true)
                     }.padding(.horizontal, 6)
                     VStack(spacing: 18) {
+                        Image("BudsFE")
+                            .resizable().scaledToFit()
+                            .frame(maxWidth: 235, maxHeight: 142)
+                            .padding(.vertical, 8)
+                            .accessibilityHidden(true)
                         let layout = textSize.isAccessibilitySize ? AnyLayout(VStackLayout()) : AnyLayout(HStackLayout(spacing: 10))
                         layout {
                             ForEach(BatteryPart.allCases) { part in batteryGauge(part) }
                         }
                         Divider()
+                        if let date = bluetooth.lastReading {
+                            Text("读于 \(date.formatted(.dateTime.hour().minute()))")
+                                .font(.footnote).foregroundStyle(.secondary)
+                        }
                         Button(action: bluetooth.refresh) {
                             Label("刷新电量", systemImage: "arrow.clockwise")
                                 .font(.headline).frame(maxWidth: .infinity, minHeight: 34)
@@ -50,18 +82,6 @@ struct DashboardView: View {
                             if let url = URL(string: UIApplication.openSettingsURLString) { openURL(url) }
                         }
                     }
-                    soundPanel
-                    HStack {
-                        Button { showingDiagnostics = true } label: {
-                            Label("蓝牙诊断", systemImage: "waveform.path.ecg")
-                        }
-                        Spacer()
-                        NavigationLink {
-                            widgetHelp
-                        } label: {
-                            Label("桌面小组件", systemImage: "rectangle.grid.2x2")
-                        }
-                    }.font(.subheadline.bold()).padding(.horizontal, 6)
                 }.padding(19).frame(maxWidth: 580).frame(maxWidth: .infinity)
             }
             .background {
@@ -72,15 +92,34 @@ struct DashboardView: View {
                     Circle().fill(.cyan.opacity(0.24)).blur(radius: 62).offset(x: 150, y: -145)
                 }.ignoresSafeArea()
             }
-            .navigationTitle("Galaxy Buds 中文助手")
+            .navigationTitle("Galaxy Buds")
             .navigationBarTitleDisplayMode(.inline)
-            .sheet(isPresented: $showingDiagnostics) { DiagnosticsView(bluetooth: bluetooth) }
         }
-        .tint(accent)
-        .onChange(of: scenePhase) { _, phase in
-            if phase == .active { bluetooth.resume() }
-            if phase == .background { bluetooth.pause() }
+    }
+
+    private var backdrop: some View {
+        ZStack {
+            Color(uiColor: .systemGroupedBackground)
+            LinearGradient(colors: [.cyan.opacity(0.22), .indigo.opacity(0.29)], startPoint: .topLeading, endPoint: .bottomTrailing)
+        }.ignoresSafeArea()
+    }
+
+    private var settings: some View {
+        Form {
+            Section {
+                Picker("自动刷新间隔", selection: $bluetooth.refreshInterval) {
+                    Text("手动刷新").tag(0)
+                    Text("1 分钟").tag(60)
+                    Text("5 分钟").tag(300)
+                    Text("15 分钟").tag(900)
+                    Text("30 分钟").tag(1800)
+                }
+            } footer: {
+                Text("仅在应用打开时自动刷新。每次扫描最多 12 秒，首页保留最近一次读数。")
+            }
+            NavigationLink("桌面小组件") { widgetHelp }
         }
+        .navigationTitle("设置")
     }
 
     private func batteryGauge(_ part: BatteryPart) -> some View {
@@ -123,7 +162,7 @@ struct DashboardView: View {
             } else {
                 Text(bluetooth.reading ? "正在检测控制通道…" : "尚未发现耳机可用的控制通道。仅收到电量广播时，可长按耳机切换模式。")
                     .font(.footnote).foregroundStyle(.secondary)
-                Button("重新检测控制通道", action: bluetooth.refresh)
+                Button("重新检测控制通道", action: bluetooth.detectControls)
                     .disabled(bluetooth.state != .poweredOn || bluetooth.reading)
             }
         }.panel()
@@ -152,8 +191,8 @@ struct DashboardView: View {
     private var widgetHelp: some View {
         List {
             Section("电量共享") {
-                Text(Reading.defaults == nil ? "共享权限未启用" : "主应用已获得共享权限")
-                Text("主应用和小组件签名时需使用同一个应用组。")
+                Text(Reading.defaults == nil ? "当前签名缺少应用组权限" : "主应用已获得共享权限")
+                Text("用全能签安装时请保留小组件扩展，并为主应用和扩展使用均包含下方应用组的描述文件。")
                 Text(Reading.group).font(.footnote.monospaced()).textSelection(.enabled)
             }
             Section("添加到主屏幕") {
@@ -178,7 +217,6 @@ private extension View {
 
 private struct DiagnosticsView: View {
     @ObservedObject var bluetooth: BluetoothMonitor
-    @Environment(\.dismiss) private var dismiss
     @State private var file: DiagnosticFile?
     @State private var exporting = false
     @State private var exportError = false
@@ -246,7 +284,30 @@ private struct DiagnosticsView: View {
                     Button("清除记录", role: .destructive) { confirmingClear = true }
                         .disabled(bluetooth.events.isEmpty)
 
-                    ForEach(Array(bluetooth.events.suffix(35).reversed())) { event in
+                    let broadcasts = bluetooth.events.filter { $0.event == "BLE 广播" }
+                    if !broadcasts.isEmpty {
+                        NavigationLink {
+                            List {
+                                let groups = Dictionary(grouping: broadcasts, by: \.device)
+                                ForEach(groups.values.compactMap(\.last).sorted { $0.time > $1.time }) { event in
+                                    DisclosureGroup {
+                                        ForEach(event.fields.keys.sorted(), id: \.self) { key in
+                                            detail(key, value: event.fields[key] ?? "")
+                                        }
+                                    } label: {
+                                        VStack(alignment: .leading) {
+                                            Text(event.fields["设备名称"] ?? "未命名设备")
+                                            Text("\(groups[event.device]?.count ?? 1) 条记录 · \(event.time.formatted(.dateTime.hour().minute().second()))")
+                                                .font(.caption).foregroundStyle(.secondary)
+                                        }
+                                    }
+                                }
+                            }.navigationTitle("BLE 广播")
+                        } label: {
+                            LabeledContent("BLE 广播", value: "\(broadcasts.count) 条")
+                        }
+                    }
+                    ForEach(Array(bluetooth.events.filter { $0.event != "BLE 广播" }.suffix(24).reversed())) { event in
                         NavigationLink {
                             List {
                                 if let device = event.device {
@@ -270,11 +331,6 @@ private struct DiagnosticsView: View {
             }
             .navigationTitle("蓝牙诊断")
             .navigationBarTitleDisplayMode(.inline)
-            .toolbar {
-                ToolbarItem(placement: .confirmationAction) {
-                    Button("完成") { dismiss() }
-                }
-            }
             .fileExporter(isPresented: $exporting, document: file, contentType: .plainText,
                           defaultFilename: "Galaxy-Buds-诊断记录") { result in
                 if case .failure = result { exportError = true }

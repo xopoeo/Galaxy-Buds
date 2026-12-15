@@ -1,4 +1,8 @@
-# Galaxy Buds 中文助手
+# Galaxy Buds
+
+1.2 版使用原生底部标签页，自动刷新默认每 5 分钟，支持手动刷新与 1、5、15、30 分钟。首页会标记音频路由、BLE 连接或广播发现状态，并显示读数时间。诊断页按设备归组 BLE 广播。
+
+石墨色 Galaxy Buds FE 产品图来自 [Samsung Experience Store](https://samsungshop.com.ua/headphones/garnitura-bluetooth-samsung-galaxy-buds-fe-sm-r400-graphite-sm-r400nzaasek.html)。
 
 适用于第一代 Samsung Galaxy Buds FE（SM-R400 / SM-R400N）的 iPhone 电量助手。使用 Swift、SwiftUI 和 CoreBluetooth。打开应用后会自动扫描，首页分别显示左耳、右耳和充电盒电量。
 
