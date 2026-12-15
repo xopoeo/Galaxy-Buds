@@ -77,7 +77,15 @@ final class BluetoothMonitor: NSObject, ObservableObject {
             controlMessage = "蓝牙繁忙，请稍后再试。"
             return
         }
-        if response { pendingSound = command }
+        if response {
+            pendingSound = command
+            DispatchQueue.main.asyncAfter(deadline: .now() + 8) { [weak self, weak control] in
+                guard let self, let control, self.control === control, self.pendingSound == command else { return }
+                self.log("控制写入超时", self.selectedID)
+                self.disconnect()
+                self.resetControl()
+            }
+        }
         controlMessage = response ? "正在发送\(command.rawValue)…" : "已发送\(command.rawValue)，耳机未回报模式。"
         log("发送声音控制", active.identifier, ["操作": command.rawValue, "帧": BudsFrame.hex(command.frame)])
         active.writeValue(command.frame, for: control, type: response ? .withResponse : .withoutResponse)

@@ -22,6 +22,8 @@ targets:
       path: build/Info.plist
       properties:
         CFBundleDisplayName: Galaxy Buds 中文助手
+        CFBundleShortVersionString: "$(MARKETING_VERSION)"
+        CFBundleVersion: "$(CURRENT_PROJECT_VERSION)"
         NSBluetoothAlwaysUsageDescription: 用于识别你的 Galaxy Buds FE、读取耳机和充电盒电量，以及记录蓝牙诊断信息。
         UILaunchScreen: {}
         UISupportedInterfaceOrientations: [UIInterfaceOrientationPortrait]
@@ -39,6 +41,8 @@ targets:
       path: build/WidgetInfo.plist
       properties:
         CFBundleDisplayName: 耳机电量
+        CFBundleShortVersionString: "$(MARKETING_VERSION)"
+        CFBundleVersion: "$(CURRENT_PROJECT_VERSION)"
         NSExtension:
           NSExtensionPointIdentifier: com.apple.widgetkit-extension
     settings:
