@@ -12,7 +12,7 @@
 2. 登录 GitHub 后下载 `GalaxyBuds-resign`，解压得到 `GalaxyBuds-resign.ipa`。
 3. 在全能签导入 IPA，使用你已有且适用于这台 iPhone 的证书和描述文件签名，然后安装。
 
-GitHub Actions 使用 Xcode 27 编译真机版本。打包时使用临时签名将 App Group 权限嵌入主应用和小组件，安装前需用你的证书和描述文件重签。
+GitHub Actions 使用 macOS 26 运行器编译真机版本。打包时使用临时签名将 App Group 权限嵌入主应用和小组件，安装前需用你的证书和描述文件重签。
 
 ## 电量和连接状态
 

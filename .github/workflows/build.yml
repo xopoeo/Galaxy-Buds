@@ -11,7 +11,7 @@ permissions:
 jobs:
   build:
     name: 编译和打包
-    runs-on: xcode-27
+    runs-on: macos-26
     timeout-minutes: 25
     steps:
       - uses: actions/checkout@v5
