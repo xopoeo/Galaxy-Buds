@@ -11,6 +11,7 @@ struct FinderView: View {
         NavigationStack {
             ScrollView {
                 VStack(spacing: 16) {
+                    PageTitle(text: "耳机位置")
                     placeCard
                     if finder.locationDenied { permissionCard }
                 }
@@ -18,7 +19,7 @@ struct FinderView: View {
                 .frame(maxWidth: 580).frame(maxWidth: .infinity)
             }
             .screen()
-            .navigationTitle("耳机位置")
+            .toolbar(.hidden, for: .navigationBar)
         }
     }
 

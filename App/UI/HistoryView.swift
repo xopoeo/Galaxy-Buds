@@ -31,6 +31,7 @@ struct HistoryView: View {
         NavigationStack {
             ScrollView {
                 VStack(spacing: 16) {
+                    PageTitle(text: "电量历史")
                     remainingCard
                     chartCard
                     usageCard
@@ -42,7 +43,7 @@ struct HistoryView: View {
                 .frame(maxWidth: 580).frame(maxWidth: .infinity)
             }
             .screen()
-            .navigationTitle("电量历史")
+            .toolbar(.hidden, for: .navigationBar)
             .confirmationDialog("清除全部电量历史？", isPresented: $confirmingClear, titleVisibility: .visible) {
                 Button("清除", role: .destructive) {
                     bluetooth.clearHistory()

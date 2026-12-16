@@ -13,6 +13,7 @@ struct MoreView: View {
         NavigationStack {
             ScrollView {
                 VStack(spacing: 20) {
+                    PageTitle(text: "设置")
                     deviceCard
                     group("提醒") { alertRows }
                     group("显示") { displayRows }
@@ -26,7 +27,7 @@ struct MoreView: View {
                 .frame(maxWidth: 580).frame(maxWidth: .infinity)
             }
             .screen()
-            .navigationTitle("设置")
+            .toolbar(.hidden, for: .navigationBar)
         }
     }
 

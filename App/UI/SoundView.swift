@@ -10,6 +10,7 @@ struct SoundView: View {
         NavigationStack {
             ScrollView {
                 VStack(spacing: 16) {
+                    PageTitle(text: "声音")
                     ControlStatusCard(bluetooth: bluetooth)
                     if bluetooth.model.has(.equalizer) { equalizerCard }
                     if bluetooth.model.has(.balance) { balanceCard }
@@ -19,7 +20,7 @@ struct SoundView: View {
                 .frame(maxWidth: 580).frame(maxWidth: .infinity)
             }
             .screen()
-            .navigationTitle("声音")
+            .toolbar(.hidden, for: .navigationBar)
             .onAppear { balance = Double(bluetooth.settings.balance) }
         }
     }

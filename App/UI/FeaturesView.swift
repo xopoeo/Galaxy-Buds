@@ -13,6 +13,7 @@ struct FeaturesView: View {
         NavigationStack {
             ScrollView {
                 VStack(spacing: 16) {
+                    PageTitle(text: "功能")
                     ControlStatusCard(bluetooth: bluetooth)
                     if model.has(.inEarDetection) { wearingCard }
                     if !holdPairs.isEmpty || model.has(.edgeVolume) { touchCard }
@@ -23,7 +24,7 @@ struct FeaturesView: View {
                 .frame(maxWidth: 580).frame(maxWidth: .infinity)
             }
             .screen()
-            .navigationTitle("功能")
+            .toolbar(.hidden, for: .navigationBar)
             .alert("让耳机响铃", isPresented: $confirmingRing) {
                 Button("取消", role: .cancel) {}
                 Button("开始响铃") {

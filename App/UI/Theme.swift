@@ -56,6 +56,19 @@ extension View {
     }
 }
 
+/// 标签页的大标题，放在滚动内容的最上面，随内容一起滚走，不固定在顶部。
+struct PageTitle: View {
+    let text: String
+
+    var body: some View {
+        Text(text)
+            .font(.largeTitle.bold())
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .padding(.top, 12)
+            .accessibilityAddTraits(.isHeader)
+    }
+}
+
 extension NoiseMode {
     var zhTitle: String {
         switch self {
