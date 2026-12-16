@@ -134,7 +134,13 @@ final class BluetoothMonitor: NSObject, ObservableObject {
     private var foreground = true
     private var scheduledRefresh: DispatchWorkItem?
     @Published private(set) var lastReading = Reading.cached?.date
-    @Published private(set) var audioRouted = false
+    @Published private(set) var audioRouted = false {
+        didSet { if audioRouted != oldValue { audioRouteChanged() } }
+    }
+    @Published private(set) var usage = UsageStore.load()
+    /// 实时更新的使用记录。`usage` 只在开始、结束或定期落盘时同步，避免每次广播都刷新界面。
+    private var usageWorking = UsageStore.load()
+    private var lastUsageSave = Date.distantPast
     @Published var refreshInterval = UserDefaults.standard.object(forKey: "refreshInterval") as? Int ?? 300 {
         didSet {
             UserDefaults.standard.set(refreshInterval, forKey: "refreshInterval")
@@ -158,11 +164,45 @@ final class BluetoothMonitor: NSObject, ObservableObject {
                 Self.matchesTarget($0.portName)
         }
         if audioRouted != routed { audioRouted = routed }
+        syncUsage()
+    }
+
+    /// 只在耳机连着（音频输出到耳机）或最近 15 分钟内读到过电量时才定时扫描。
+    /// 耳机没连接、也没在广播时，定时扫描只会空转耗电。手动刷新不受影响。
+    private var shouldRefreshPeriodically: Bool {
+        if audioRouted { return true }
+        guard let last = lastReading else { return false }
+        return Date().timeIntervalSince(last) < 900
+    }
+
+    /// 音频路由到耳机或离开耳机时：记录使用时长，连上时立即读一次电量，断开时停止定时刷新。
+    private func audioRouteChanged() {
+        log(audioRouted ? "耳机已连接" : "耳机已断开", selectedID)
+        syncUsage()
+        scheduleRefresh()
+        if audioRouted, foreground { refresh() }
+    }
+
+    /// 更新使用记录。开始或结束一段时立即保存，其余只更新“最后确认时间”，每 5 分钟落盘一次。
+    private func syncUsage() {
+        let now = Date()
+        let change = usageWorking.update(connected: audioRouted, now: now)
+        if change != nil || now.timeIntervalSince(lastUsageSave) >= 300 {
+            usage = usageWorking
+            UsageStore.save(usageWorking)
+            lastUsageSave = now
+        }
+    }
+
+    func clearUsage() {
+        usageWorking.clear()
+        usage = usageWorking
+        UsageStore.save(usageWorking)
     }
 
     private func scheduleRefresh() {
         scheduledRefresh?.cancel()
-        guard foreground, state == .poweredOn, refreshInterval > 0 else { return }
+        guard foreground, state == .poweredOn, refreshInterval > 0, shouldRefreshPeriodically else { return }
         let task = DispatchWorkItem { [weak self] in
             guard let self else { return }
             if !self.scanning && !self.reading && self.pendingCommand == nil && !self.probing { self.refresh() }
@@ -721,7 +761,9 @@ final class BluetoothMonitor: NSObject, ObservableObject {
         }
         if !current.isEmpty, levels != current { levels = current }
         if !current.isEmpty {
+            if scheduledRefresh == nil || scheduledRefresh?.isCancelled == true { scheduleRefresh() }
             syncLiveActivity()
+            syncUsage()
             recordHistory(current)
             evaluateAlerts()
         }

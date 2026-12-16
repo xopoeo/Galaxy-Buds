@@ -21,6 +21,26 @@ enum BatteryHistoryStore {
     }
 }
 
+/// 使用记录的磁盘存储。
+enum UsageStore {
+    private static var url: URL {
+        let base = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
+        try? FileManager.default.createDirectory(at: base, withIntermediateDirectories: true)
+        return base.appendingPathComponent("usage-log.json")
+    }
+
+    static func load() -> UsageLog {
+        guard let data = try? Data(contentsOf: url),
+              let log = try? JSONDecoder().decode(UsageLog.self, from: data) else { return UsageLog() }
+        return log
+    }
+
+    static func save(_ log: UsageLog) {
+        guard let data = try? JSONEncoder().encode(log) else { return }
+        try? data.write(to: url, options: .atomic)
+    }
+}
+
 /// 低电量和充满提醒。只在应用运行并收到新电量时才会触发。
 final class BatteryAlerts {
     private final class Delegate: NSObject, UNUserNotificationCenterDelegate {

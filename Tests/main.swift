@@ -125,6 +125,34 @@ var old = history
 old.add(BatterySample(date: h0 + BatteryHistory.retention + 10_000, left: 50, right: nil, box: nil))
 precondition(old.samples.count == 1)
 
+// 使用记录。
+var usage = UsageLog()
+var calendar = Calendar(identifier: .gregorian)
+calendar.timeZone = TimeZone(identifier: "UTC")!
+let u0 = Date(timeIntervalSince1970: TimeInterval(3_000_000 - 3_000_000 % 86_400 + 8 * 3600))   // 某天 08:00 UTC
+precondition(usage.update(connected: false, now: u0) == nil)
+precondition(usage.update(connected: true, now: u0) == .started)
+precondition(usage.update(connected: true, now: u0 + 600) == nil)
+precondition(usage.update(connected: false, now: u0 + 660) == .ended)
+precondition(usage.sessions.count == 1 && usage.sessions[0].duration == 660)
+precondition(usage.update(connected: false, now: u0 + 700) == nil)
+// 应用被结束期间耳机断开：用最后确认时间作为结束。
+precondition(usage.update(connected: true, now: u0 + 3600) == .started)
+precondition(usage.update(connected: true, now: u0 + 4200) == nil)
+precondition(usage.update(connected: false, now: u0 + 90_000) == .ended)
+precondition(usage.sessions[1].duration == 600)
+// 跨天裁剪：一段从 23:00 持续到次日 01:00。
+var cross = UsageLog()
+let night = u0 + 15 * 3600   // 23:00
+cross.update(connected: true, now: night)
+cross.update(connected: true, now: night + 60)
+for step in stride(from: 120, through: 7200, by: 60) { cross.update(connected: true, now: night + Double(step)) }
+cross.update(connected: false, now: night + 7200)
+let totals = cross.dailyTotals(days: 2, now: night + 7200, calendar: calendar)
+precondition(totals.count == 2 && totals[0].seconds == 3600 && totals[1].seconds == 3600)
+let usageData = try! JSONEncoder().encode(usage)
+precondition(try! JSONDecoder().decode(UsageLog.self, from: usageData) == usage)
+
 // Advertising-only frame: still recognised as Buds, but no battery block.
 let advertisingOnly = Data(frame.prefix(26))
 precondition(AdvertisementDecoder.isBudsFrame(advertisingOnly))

@@ -33,9 +33,10 @@ struct HistoryView: View {
                 VStack(spacing: 16) {
                     remainingCard
                     chartCard
+                    usageCard
                     Button("清除历史记录", role: .destructive) { confirmingClear = true }
                         .font(.footnote)
-                        .disabled(bluetooth.history.samples.isEmpty)
+                        .disabled(bluetooth.history.samples.isEmpty && bluetooth.usage.sessions.isEmpty)
                 }
                 .padding(.horizontal, 18).padding(.bottom, 28)
                 .frame(maxWidth: 580).frame(maxWidth: .infinity)
@@ -43,7 +44,10 @@ struct HistoryView: View {
             .screen()
             .navigationTitle("电量历史")
             .confirmationDialog("清除全部电量历史？", isPresented: $confirmingClear, titleVisibility: .visible) {
-                Button("清除", role: .destructive) { bluetooth.clearHistory() }
+                Button("清除", role: .destructive) {
+                    bluetooth.clearHistory()
+                    bluetooth.clearUsage()
+                }
             }
         }
     }
@@ -68,6 +72,54 @@ struct HistoryView: View {
         guard let seconds = bluetooth.history.estimatedRemaining(part, now: Date()) else { return "数据不足" }
         let minutes = Int(seconds / 60)
         return minutes >= 60 ? "约 \(minutes / 60) 小时 \(minutes % 60) 分钟" : "约 \(max(minutes, 1)) 分钟"
+    }
+
+    // MARK: 使用时长
+
+    private func durationText(_ seconds: TimeInterval) -> String {
+        let minutes = Int(seconds / 60)
+        if minutes >= 60 { return "\(minutes / 60) 小时 \(minutes % 60) 分钟" }
+        return minutes < 1 ? "不到 1 分钟" : "\(minutes) 分钟"
+    }
+
+    private var usageCard: some View {
+        let totals = bluetooth.usage.dailyTotals(days: 7, now: Date())
+        let today = totals.last?.seconds ?? 0
+        let recent = Array(bluetooth.usage.sessions.suffix(5).reversed())
+        return VStack(alignment: .leading, spacing: 14) {
+            HStack {
+                Text("使用时长").font(.headline)
+                Spacer()
+                Text("今天 \(durationText(today))").font(.subheadline.weight(.semibold)).foregroundStyle(Theme.accent2)
+            }
+            Chart(totals, id: \.day) { item in
+                BarMark(x: .value("日期", item.day, unit: .day), y: .value("小时", item.seconds / 3600))
+                    .foregroundStyle(Theme.gradient)
+                    .cornerRadius(4)
+            }
+            .chartXAxis {
+                AxisMarks(values: .stride(by: .day)) { _ in
+                    AxisValueLabel(format: .dateTime.weekday(.narrow))
+                }
+            }
+            .frame(height: 120)
+            if recent.isEmpty {
+                Text("耳机连接后开始记录。只有应用在运行时才能发现连接和断开。")
+                    .font(.footnote).foregroundStyle(.secondary)
+            } else {
+                VStack(spacing: 8) {
+                    ForEach(recent.indices, id: \.self) { index in
+                        let session = recent[index]
+                        HStack {
+                            Text(session.start.formatted(.dateTime.month().day().hour().minute()))
+                                .foregroundStyle(.secondary)
+                            Spacer()
+                            Text(session.isOpen ? "使用中 " + durationText(session.duration) : durationText(session.duration))
+                        }.font(.footnote)
+                    }
+                }
+            }
+        }.card()
     }
 
     private var chartCard: some View {
