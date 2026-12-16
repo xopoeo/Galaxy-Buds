@@ -5,6 +5,7 @@ struct BatterySample: Codable, Equatable {
     let left: Int?
     let right: Int?
     let box: Int?
+    var sessionStart: Date? = nil
 
     func level(_ part: BatteryPart) -> Int? {
         switch part {
@@ -32,7 +33,7 @@ struct BatteryHistory: Codable, Equatable {
     @discardableResult
     mutating func add(_ sample: BatterySample) -> Bool {
         guard sample.left != nil || sample.right != nil || sample.box != nil else { return false }
-        if let last = samples.last {
+        if let last = samples.last, sample.sessionStart == last.sessionStart {
             let elapsed = sample.date.timeIntervalSince(last.date)
             if sample.sameLevels(as: last) {
                 guard elapsed >= Self.refreshInterval else { return false }

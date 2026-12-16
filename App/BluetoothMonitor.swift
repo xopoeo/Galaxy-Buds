@@ -159,7 +159,15 @@ final class BluetoothMonitor: NSObject, ObservableObject {
     let finder = FinderModel()
 
     // 电量历史和提醒
-    @Published private(set) var history = BatteryHistoryStore.load()
+    @Published private(set) var history = BatteryHistoryStore.load() {
+        didSet { predictionCache.removeAll() }
+    }
+    private struct CachedPrediction {
+        let charging: Bool
+        let session: Date?
+        let value: PowerForecast?
+    }
+    private var predictionCache: [BatteryPart: CachedPrediction] = [:]
     private let alerts = BatteryAlerts()
     @Published private(set) var alertsDenied = false
     @Published var alertsEnabled = UserDefaults.standard.bool(forKey: "alertsEnabled") {
@@ -241,6 +249,63 @@ final class BluetoothMonitor: NSObject, ObservableObject {
     /// 实时更新的使用记录。`usage` 只在开始、结束或定期落盘时同步，避免每次广播都刷新界面。
     private var usageWorking = UsageStore.load()
     private var lastUsageSave = Date.distantPast
+    private var alertedImbalance = false
+    @Published private(set) var fasterEar: BatteryPart?
+    @Published var imbalanceAlerts = UserDefaults.standard.bool(forKey: "imbalanceAlerts") {
+        didSet { UserDefaults.standard.set(imbalanceAlerts, forKey: "imbalanceAlerts") }
+    }
+
+    var currentSession: UsageSession? {
+        guard audioRouted, let last = usage.sessions.last, last.isOpen else { return nil }
+        return last
+    }
+
+    func forecast(_ part: BatteryPart, now: Date) -> PowerForecast? {
+        guard state == .poweredOn, let observed = lastReading, now.timeIntervalSince(observed) < 900,
+              let level = levels[part], history.samples.last?.level(part) == level else { return nil }
+        let charging = isCharging(part)
+        guard charging || (part != .chargingCase && audioRouted) else { return nil }
+        let start = charging ? nil : currentSession?.start
+        guard let last = history.samples.last, now.timeIntervalSince(last.date) < 900 else { return nil }
+        if let saved = predictionCache[part], saved.charging == charging, saved.session == start {
+            guard let estimate = saved.value, estimate.finish > now else { return nil }
+            return estimate
+        }
+        let value = history.forecast(part, charging: charging, now: max(now, last.date), since: start)
+        predictionCache[part] = CachedPrediction(charging: charging, session: start, value: value)
+        return value
+    }
+
+    func backup() -> BudsBackup {
+        var snapshot = usageWorking
+        snapshot.closeOpenSession()
+        return BudsBackup(version: 1, created: Date(), history: history, usage: snapshot,
+                          palette: AppearanceSettings.shared.palette.rawValue,
+                          threshold: alertThreshold, breakMinutes: breakMinutes,
+                          refreshInterval: refreshInterval, fullParts: fullParts.map(\.rawValue).sorted())
+    }
+
+    func restore(_ archive: BudsBackup) throws {
+        guard let palette = BudsPalette(rawValue: archive.palette) else { throw BudsBackup.Failure.invalid }
+        try BatteryHistoryStore.replace(archive.history)
+        do { try UsageStore.replace(archive.usage) }
+        catch {
+            try BatteryHistoryStore.replace(history)
+            throw error
+        }
+        history = archive.history
+        usageWorking = archive.usage
+        usage = usageWorking
+        fasterEar = nil
+        alertedImbalance = false
+        AppearanceSettings.shared.palette = palette
+        alertThreshold = archive.threshold
+        breakMinutes = archive.breakMinutes
+        refreshInterval = archive.refreshInterval
+        fullParts = Set(archive.fullParts.compactMap { BatteryPart(rawValue: $0) })
+        syncUsage()
+        log("恢复完成", nil, ["电量记录": String(history.samples.count), "使用记录": String(usage.sessions.count)])
+    }
     @Published var refreshInterval = UserDefaults.standard.object(forKey: "refreshInterval") as? Int ?? 300 {
         didSet {
             UserDefaults.standard.set(refreshInterval, forKey: "refreshInterval")
@@ -279,6 +344,8 @@ final class BluetoothMonitor: NSObject, ObservableObject {
     /// 音频路由到耳机或离开耳机时：记录使用时长，连上时立即读一次电量，断开时停止定时刷新。
     private func audioRouteChanged() {
         if breakEnabled { updateBreak() }
+        fasterEar = nil
+        alertedImbalance = false
         log(audioRouted ? "耳机已连接" : "耳机已断开", selectedID)
         syncUsage()
         scheduleRefresh()
@@ -286,10 +353,13 @@ final class BluetoothMonitor: NSObject, ObservableObject {
     }
 
     /// 更新使用记录。开始或结束一段时立即保存，其余只更新“最后确认时间”，每 5 分钟落盘一次。
-    private func syncUsage() {
+    private func syncUsage(_ readings: [BatteryPart: Int]? = nil) {
         let now = Date()
         let change = usageWorking.update(connected: audioRouted, now: now)
-        if change != nil || now.timeIntervalSince(lastUsageSave) >= 300 {
+        if let readings, audioRouted { usageWorking.recordLevels(readings, at: now) }
+        let drainChanged = usageWorking.sessions.last?.leftDrain?.used != usage.sessions.last?.leftDrain?.used ||
+            usageWorking.sessions.last?.rightDrain?.used != usage.sessions.last?.rightDrain?.used
+        if change != nil || drainChanged || now.timeIntervalSince(lastUsageSave) >= 300 {
             usage = usageWorking
             UsageStore.save(usageWorking)
             lastUsageSave = now
@@ -298,6 +368,9 @@ final class BluetoothMonitor: NSObject, ObservableObject {
 
     func clearUsage() {
         usageWorking.clear()
+        fasterEar = nil
+        alertedImbalance = false
+        usageWorking.update(connected: audioRouted, now: Date())
         usage = usageWorking
         UsageStore.save(usageWorking)
     }
@@ -551,6 +624,11 @@ final class BluetoothMonitor: NSObject, ObservableObject {
 
     override init() {
         super.init()
+        if usageWorking.sessions.last?.isOpen == true {
+            usageWorking.closeOpenSession()
+            usage = usageWorking
+            UsageStore.save(usageWorking)
+        }
         if let previous = Reading.cached {
             levels[.left] = previous.left
             levels[.right] = previous.right
@@ -784,6 +862,10 @@ final class BluetoothMonitor: NSObject, ObservableObject {
         guard selectedID != candidate.id else { return }
         if selectedID != nil {
             finishTrial("deviceChanged")
+            usageWorking.closeOpenSession()
+            fasterEar = nil
+            alertedImbalance = false
+            syncUsage()
             alerts.reset()
             chargeTrackers = [:]
             charging = [:]
@@ -934,7 +1016,7 @@ final class BluetoothMonitor: NSObject, ObservableObject {
         if !current.isEmpty {
             if scheduledRefresh == nil || scheduledRefresh?.isCancelled == true { scheduleRefresh() }
             syncLiveActivity()
-            syncUsage()
+            syncUsage(current)
             recordHistory(current)
             evaluateAlerts()
         }
@@ -986,10 +1068,23 @@ final class BluetoothMonitor: NSObject, ObservableObject {
 
     private func recordHistory(_ current: [BatteryPart: Int]) {
         var next = history
-        let sample = BatterySample(date: Date(), left: current[.left], right: current[.right], box: current[.chargingCase])
+        let sample = BatterySample(date: Date(), left: current[.left], right: current[.right],
+                                   box: current[.chargingCase], sessionStart: currentSession?.start)
         guard next.add(sample) else { return }
         history = next
         BatteryHistoryStore.save(next)
+        if let session = currentSession, !isCharging(.left), !isCharging(.right) {
+            let fast = next.imbalance(since: session.start, now: sample.date)
+            if fasterEar != fast {
+                fasterEar = fast
+                log("双耳放电对比", nil, ["耗电较快": fast?.rawValue ?? "无"])
+            }
+            if let fast, alertsEnabled, imbalanceAlerts, !alertedImbalance {
+                alerts.imbalance(fast)
+                alertedImbalance = true
+                log("异常耗电提醒", nil, ["部件": fast.rawValue])
+            }
+        } else if fasterEar != nil { fasterEar = nil }
     }
 
     private func evaluateAlerts() {
@@ -1001,6 +1096,7 @@ final class BluetoothMonitor: NSObject, ObservableObject {
     }
 
     func clearHistory() {
+        fasterEar = nil
         var next = history
         next.clear()
         history = next
@@ -1047,6 +1143,15 @@ final class BluetoothMonitor: NSObject, ObservableObject {
         var fields = DeviceInfo.summary
         fields["休息提醒"] = breakEnabled ? "\(breakMinutes) 分钟" : "关"
         fields["充满提醒"] = alertsEnabled ? fullParts.map(\.rawValue).sorted().joined(separator: ",") : "关"
+        fields["本次观测耗电"] = currentSession?.drainText ?? "无"
+        fields["双耳耗电异常提醒"] = String(alertsEnabled && imbalanceAlerts)
+        fields["耗电较快"] = fasterEar?.rawValue ?? "无"
+        for part in BatteryPart.allCases {
+            if let value = forecast(part, now: Date()) {
+                fields["\(part.rawValue)预测"] = String(format: "%.1f 点/小时", value.perHour)
+                    + "，历史段数 \(value.historicalRuns)，当前速度参与 \(value.usesCurrentRate)"
+            }
+        }
         fields["后台电量开关"] = String(backgroundBattery)
         fields["实时活动有效"] = String(liveActivity.active)
         fields["最近后台电量帧"] = String(backgroundPackets)

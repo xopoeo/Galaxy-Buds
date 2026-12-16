@@ -25,6 +25,11 @@ enum WidgetPalette {
     static var accent: Color { palette.colors.0 }
     static var accent2: Color { palette.colors.1 }
 
+    static func ear(_ value: Int?, left: Bool) -> Color {
+        guard let value, value >= 15 else { return battery(value) }
+        return left ? accent : accent2
+    }
+
     static func battery(_ value: Int?) -> Color {
         guard let value else { return .gray }
         if value < 8 { return Color(red: 1.0, green: 0.38, blue: 0.40) }
@@ -38,6 +43,7 @@ struct MiniRing: View {
     let title: String
     let value: Int?
     var line: CGFloat = 6
+    var percentSign = false
     var charging = false
 
     var body: some View {
@@ -49,7 +55,7 @@ struct MiniRing: View {
                         .stroke(value < 15 || title == "充电盒" ? WidgetPalette.battery(value) : (title == "左耳" ? WidgetPalette.accent : WidgetPalette.accent2), style: StrokeStyle(lineWidth: line, lineCap: .round))
                         .rotationEffect(.degrees(-90))
                 }
-                Text(value.map { "\($0)" } ?? "--")
+                Text(value.map { String($0) + (percentSign ? "%" : "") } ?? "—")
                     .font(.system(.callout, design: .rounded).weight(.bold)).monospacedDigit()
                     .minimumScaleFactor(0.6).lineLimit(1)
             }
@@ -75,6 +81,11 @@ struct WidgetView: View {
         }
     }
 
+    private var expired: Bool {
+        guard let reading else { return true }
+        return Date().timeIntervalSince(reading.date) >= 900
+    }
+
     private var home: some View {
         VStack(alignment: .leading, spacing: 8) {
             HStack(spacing: 5) {
@@ -86,7 +97,7 @@ struct WidgetView: View {
                         Text(reading.date, style: .relative)
                         Text("前")
                     }
-                    .font(.caption2).foregroundStyle(.white.opacity(0.6))
+                    .font(.caption2).foregroundStyle(expired ? Color.orange : Color.white.opacity(0.7))
                     .lineLimit(1).minimumScaleFactor(0.7)
                 }
             }
@@ -97,10 +108,10 @@ struct WidgetView: View {
                 Spacer(minLength: 0)
             } else {
                 HStack(spacing: family == .systemSmall ? 10 : 18) {
-                    MiniRing(title: "左耳", value: reading?.left, charging: reading?.leftCharging == true)
-                    MiniRing(title: "右耳", value: reading?.right, charging: reading?.rightCharging == true)
+                    MiniRing(title: "左耳", value: reading?.left, percentSign: family == .systemMedium, charging: !expired && reading?.leftCharging == true)
+                    MiniRing(title: "右耳", value: reading?.right, percentSign: family == .systemMedium, charging: !expired && reading?.rightCharging == true)
                     if family != .systemSmall {
-                        MiniRing(title: "充电盒", value: reading?.box, charging: reading?.boxCharging == true)
+                        MiniRing(title: "充电盒", value: reading?.box, percentSign: true, charging: !expired && reading?.boxCharging == true)
                     }
                 }
                 if family == .systemSmall {
@@ -108,6 +119,16 @@ struct WidgetView: View {
                         Image(systemName: "earbuds.case").font(.caption2)
                         Text(reading?.box.map { "\($0)%" } ?? "--").font(.caption2.weight(.semibold)).monospacedDigit()
                     }.foregroundStyle(.white.opacity(0.75))
+                } else if family == .systemMedium {
+                    HStack {
+                        Link(destination: URL(string: "xopoeo-buds://history")!) {
+                            Label("电量历史", systemImage: "chart.xyaxis.line")
+                        }
+                        Spacer()
+                        Link(destination: URL(string: "xopoeo-buds://place")!) {
+                            Label("查找耳机", systemImage: "location")
+                        }
+                    }.font(.caption2.bold()).foregroundStyle(WidgetPalette.accent2)
                 }
             }
         }
@@ -116,7 +137,10 @@ struct WidgetView: View {
             ZStack {
                 LinearGradient(colors: [Color(red: 0.10, green: 0.11, blue: 0.28), Color(red: 0.03, green: 0.03, blue: 0.10)],
                                startPoint: .topLeading, endPoint: .bottomTrailing)
-                Circle().fill(WidgetPalette.accent.opacity(0.30)).frame(width: 160).blur(radius: 40).offset(x: -60, y: -60)
+                RadialGradient(colors: [WidgetPalette.accent.opacity(0.42), .clear], center: .topLeading,
+                               startRadius: 0, endRadius: 200)
+                RadialGradient(colors: [WidgetPalette.accent2.opacity(0.14), .clear], center: .bottomTrailing,
+                               startRadius: 0, endRadius: 140)
             }
         }
     }
@@ -143,7 +167,7 @@ struct BudsWidgets: WidgetBundle {
 struct BudsWidget: Widget {
     var body: some WidgetConfiguration {
         StaticConfiguration(kind: "BudsBattery", provider: Provider()) { entry in
-            WidgetView(reading: entry.reading).environment(\.locale, Locale(identifier: "zh-Hans"))
+            WidgetView(reading: entry.reading).widgetURL(URL(string: "xopoeo-buds://home")).environment(\.locale, Locale(identifier: "zh-Hans"))
         }
         .configurationDisplayName("耳机电量")
         .description("查看最近读取的双耳和充电盒电量。")

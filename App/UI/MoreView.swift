@@ -74,6 +74,7 @@ struct MoreView: View {
                           selection: thresholds.firstIndex(of: bluetooth.alertThreshold) ?? 2) { index in
                     bluetooth.alertThreshold = thresholds[index]
                 }
+                ToggleRow(title: "双耳耗电异常提醒", subtitle: "连续对比至少 20 分钟，每次连接最多提醒一次。", symbol: "chart.line.downtrend.xyaxis", isOn: $bluetooth.imbalanceAlerts)
                 Text("充满时通知").font(.subheadline).foregroundStyle(.secondary)
                 ForEach(BatteryPart.allCases) { part in
                     Toggle(part.rawValue, isOn: Binding(
@@ -135,6 +136,13 @@ struct MoreView: View {
                 DiagnosticsView(bluetooth: bluetooth)
             } label: {
                 NavLabel(title: "蓝牙诊断与日志", subtitle: "降噪广播实验、控制通道探测和日志导出", symbol: "stethoscope")
+            }
+            .buttonStyle(.plain)
+            divider
+            NavigationLink {
+                BackupView()
+            } label: {
+                NavLabel(title: "备份与恢复", subtitle: "导出记录或从 JSON 文件恢复", symbol: "externaldrive")
             }
             .buttonStyle(.plain)
             divider

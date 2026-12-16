@@ -108,25 +108,28 @@ struct HistoryView: View {
     }
 
     private var remainingCard: some View {
-        VStack(alignment: .leading, spacing: 12) {
-            Text("预计续航").font(.headline)
-            ForEach([BatteryPart.left, .right], id: \.self) { part in
-                HStack {
-                    Text(part.rawValue).foregroundStyle(.secondary)
-                    Spacer()
-                    Text(remainingText(part)).font(.body.weight(.semibold))
+        TimelineView(.periodic(from: .now, by: 60)) { tick in
+            VStack(alignment: .leading, spacing: 12) {
+                Text("续航与充电预测").font(.headline)
+                ForEach(BatteryPart.allCases) { part in
+                    if part != .chargingCase || bluetooth.isCharging(part) {
+                        let charging = bluetooth.isCharging(part)
+                        if let forecast = bluetooth.forecast(part, now: tick.date) {
+                            VStack(alignment: .leading, spacing: 4) {
+                                LabeledContent(part.rawValue, value: forecast.countdown(at: tick.date))
+                                Text(String(format: "%.1f 点/小时", forecast.perHour) + " · " + forecast.basis)
+                                    .font(.caption).foregroundStyle(.secondary)
+                                Text("约 \(forecast.clock(at: tick.date)) \(charging ? "充满" : "耗尽")").font(.caption)
+                            }
+                        } else {
+                            LabeledContent(part.rawValue, value: bluetooth.levels[part] == 100 && charging ? "已充满" : "暂无预测")
+                        }
+                    }
                 }
-            }
-            Text("根据最近一段持续放电的速度估算，需要耳机连续使用约 20 分钟以上才有结果。")
-                .font(.caption).foregroundStyle(.secondary)
-        }.card()
-    }
-
-    private func remainingText(_ part: BatteryPart) -> String {
-        if bluetooth.isCharging(part) { return "充电中" }
-        guard let seconds = bluetooth.history.estimatedRemaining(part, now: Date()) else { return "数据不足" }
-        let minutes = Int(seconds / 60)
-        return minutes >= 60 ? "约 \(minutes / 60) 小时 \(minutes % 60) 分钟" : "约 \(max(minutes, 1)) 分钟"
+                Text("依据当前速度和近 14 天同方向记录估算。断开、数据过期或样本不足时暂停预测。充电后段可能变慢。")
+                    .font(.caption).foregroundStyle(.secondary)
+            }.card()
+        }
     }
 
     // MARK: 使用时长
@@ -147,6 +150,9 @@ struct HistoryView: View {
                 Spacer()
                 Text("今天 \(durationText(today))").font(.subheadline.weight(.semibold)).foregroundStyle(Theme.accent2)
             }
+            let total = totals.reduce(0.0) { $0 + $1.seconds }
+            Text("近 7 天合计 \(durationText(total)) · 日均 \(durationText(total / 7))")
+                .font(.caption).foregroundStyle(.secondary)
             Chart(totals, id: \.day) { item in
                 BarMark(x: .value("日期", item.day, unit: .day), y: .value("小时", item.seconds / 3600))
                     .foregroundStyle(Theme.gradient)
@@ -171,6 +177,10 @@ struct HistoryView: View {
                             Spacer()
                             Text(session.isOpen ? "使用中 " + durationText(session.duration) : durationText(session.duration))
                         }.font(.footnote)
+                        if let drain = session.drainText {
+                            Text(drain).font(.caption).monospacedDigit().foregroundStyle(Theme.accent2)
+                                .frame(maxWidth: .infinity, alignment: .trailing)
+                        }
                     }
                 }
             }

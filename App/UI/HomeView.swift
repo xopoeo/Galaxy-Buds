@@ -15,6 +15,7 @@ extension BluetoothMonitor {
 
 struct HomeView: View {
     @ObservedObject var bluetooth: BluetoothMonitor
+    let openHistory: () -> Void
     @Environment(\.openURL) private var openURL
     @Environment(\.dynamicTypeSize) private var textSize
 
@@ -38,7 +39,13 @@ struct HomeView: View {
             ScrollView {
                 VStack(spacing: 14) {
                     TimelineView(.periodic(from: .now, by: 30)) { tick in
-                        hero(at: tick.date)
+                        VStack(spacing: 14) {
+                            hero(at: tick.date)
+                            if bluetooth.audioRouted || BatteryPart.allCases.contains(where: { bluetooth.isCharging($0) }) {
+                                PowerDashboard(bluetooth: bluetooth, now: tick.date)
+                            }
+                            RecentPowerChart(history: bluetooth.history, openHistory: openHistory, now: tick.date)
+                        }
                     }
                     if bluetooth.controlsVisible {
                         noiseCard
@@ -87,18 +94,6 @@ struct HomeView: View {
 
     // MARK: 电量
 
-    /// 两只耳机中较短的预计续航。任意一只在充电或数据不足时不显示。
-    private func remainingText(at now: Date) -> String? {
-        guard !bluetooth.isCharging(.left), !bluetooth.isCharging(.right) else { return nil }
-        let present = [BatteryPart.left, .right].filter { bluetooth.levels[$0] != nil }
-        let estimates = present.compactMap { bluetooth.history.estimatedRemaining($0, now: now) }
-        guard estimates.count == present.count else { return nil }
-        guard let seconds = estimates.min() else { return nil }
-        let minutes = Int(seconds / 60)
-        let text = minutes >= 60 ? "\(minutes / 60) 小时 \(minutes % 60) 分钟" : "\(max(minutes, 1)) 分钟"
-        return "预计还能使用约 \(text)"
-    }
-
     private func hero(at now: Date) -> some View {
         let age = bluetooth.lastReading.map { now.timeIntervalSince($0) }
         let stale = age.map { $0 >= 900 || $0 < 0 || bluetooth.state != .poweredOn } ?? false
@@ -119,7 +114,7 @@ struct HomeView: View {
             .foregroundStyle(stale ? Theme.warning : Color.secondary)
             .accessibilityElement(children: .combine)
 
-            BudsImage(model: bluetooth.model, height: 110)
+            BudsImage(model: bluetooth.model, height: 94)
                 .frame(maxWidth: .infinity)
                 .background {
                     Ellipse().fill(RadialGradient(colors: [Theme.accent2.opacity(0.15), .clear],
@@ -127,14 +122,14 @@ struct HomeView: View {
                 }
                 .accessibilityHidden(true)
 
-            let earbuds = textSize.isAccessibilitySize ? AnyLayout(VStackLayout(spacing: 16)) : AnyLayout(HStackLayout(alignment: .top, spacing: 18))
+            let earbuds = textSize.isAccessibilitySize ? AnyLayout(VStackLayout(spacing: 16)) : AnyLayout(HStackLayout(alignment: .top, spacing: 16))
             earbuds {
-                BatteryRing(title: "左耳", symbol: "earbuds", value: left,
-                            source: bluetooth.batterySource[.left], tint: Theme.accent,
-                            charging: !stale && bluetooth.isCharging(.left))
-                BatteryRing(title: "右耳", symbol: "earbuds", value: right,
-                            source: bluetooth.batterySource[.right], tint: Theme.accent2,
-                            charging: !stale && bluetooth.isCharging(.right))
+                ForEach(BatteryPart.allCases) { part in
+                    BatteryRing(title: part.rawValue, symbol: part.icon, value: bluetooth.levels[part],
+                                source: stale ? "上次读数" : nil,
+                                tint: part == .left ? Theme.accent : (part == .right ? Theme.accent2 : Theme.good),
+                                charging: !stale && bluetooth.isCharging(part))
+                }
             }
             .opacity(stale ? 0.65 : 1)
             if stale {
@@ -150,15 +145,9 @@ struct HomeView: View {
                               systemImage: "arrow.left.and.right")
                             .foregroundStyle(gap >= 15 ? Theme.warning : Color.secondary)
                     }
-                    if let remaining = remainingText(at: now) {
-                        Label(remaining, systemImage: "hourglass").foregroundStyle(Theme.accent2)
-                    }
                 }
                 .font(.footnote.weight(.medium)).monospacedDigit()
             }
-            CaseBatteryRow(value: bluetooth.levels[.chargingCase],
-                           charging: !stale && bluetooth.isCharging(.chargingCase))
-                .opacity(stale ? 0.65 : 1)
         }.card()
     }
 

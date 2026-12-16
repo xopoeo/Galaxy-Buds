@@ -9,6 +9,10 @@ enum BatteryHistoryStore {
         return base.appendingPathComponent("battery-history.json")
     }
 
+    static func replace(_ history: BatteryHistory) throws {
+        try JSONEncoder().encode(history).write(to: url, options: .atomic)
+    }
+
     static func load() -> BatteryHistory {
         guard let data = try? Data(contentsOf: url),
               let history = try? JSONDecoder().decode(BatteryHistory.self, from: data) else { return BatteryHistory() }
@@ -27,6 +31,10 @@ enum UsageStore {
         let base = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
         try? FileManager.default.createDirectory(at: base, withIntermediateDirectories: true)
         return base.appendingPathComponent("usage-log.json")
+    }
+
+    static func replace(_ usage: UsageLog) throws {
+        try JSONEncoder().encode(usage).write(to: url, options: .atomic)
     }
 
     static func load() -> UsageLog {
@@ -109,6 +117,10 @@ final class BatteryAlerts {
                 log("充满提醒：\(part.rawValue)")
             }
         }
+    }
+
+    func imbalance(_ part: BatteryPart) {
+        post(title: "左右耳耗电差异较大", body: "\(part.rawValue)耗电较快，可检查佩戴和通话使用情况。", id: "buds-drain")
     }
 
     private func post(title: String, body: String, id: String) {

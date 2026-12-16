@@ -360,3 +360,56 @@ do {
     precondition(history.dischargeDays(now: start.addingTimeInterval(16 * 86400), calendar: calendar).isEmpty)
 }
 print("Full charge and discharge tests passed")
+
+do {
+    let base = Date(timeIntervalSince1970: 1700000000)
+    var power = BatteryHistory()
+    var log = UsageLog()
+    for step in 0...2 {
+        let now = base + Double(step * 600)
+        let l = 95 - step * 5
+        let r = 80 - step * 2
+        power.add(BatterySample(date: now, left: l, right: r, box: 30 + step * 10))
+        log.update(connected: true, now: now)
+        log.recordLevels([.left: l, .right: r], at: now)
+    }
+    let last = base + 1200
+    let left = power.forecast(.left, charging: false, now: last)!
+    precondition(left.perHour == 30 && left.finish == last + 10200)
+    precondition(power.forecast(.chargingCase, charging: true, now: last)?.finish == last + 3000)
+    precondition(power.forecast(.right, charging: false, now: last + 901) == nil)
+    precondition(power.forecast(.left, charging: false, now: last, since: base + 600) == nil)
+    precondition(power.imbalance(since: base, now: last) == .left)
+    precondition(power.imbalance(since: base + 600, now: last) == nil)
+    precondition(log.sessions.last?.leftDrain?.used == 10 && log.sessions.last?.rightDrain?.used == 4)
+    log.update(connected: true, now: last + 1500)
+    log.recordLevels([.left: 30, .right: 100], at: last + 1500)
+    precondition(log.sessions.last?.leftDrain?.used == 10 && log.sessions.last?.rightDrain?.used == 4)
+    log.closeOpenSession()
+
+    for step in 0...2 {
+        power.add(BatterySample(date: base + 4000 + Double(step * 600),
+                                left: 100 - step * 3, right: 80, box: nil))
+    }
+    power.add(BatterySample(date: base + 8000, left: 60, right: nil, box: nil))
+    let prior = power.forecast(.left, charging: false, now: base + 8000)!
+    precondition(!prior.usesCurrentRate && prior.historicalRuns == 2 && prior.perHour == 24)
+    precondition(power.imbalance(since: base, now: base + 8000) == nil)
+
+    let backup = BudsBackup(version: 1, created: base + 9000, history: power, usage: log,
+                            palette: "薄荷绿", threshold: 20, breakMinutes: 60, refreshInterval: 300,
+                            fullParts: ["左耳", "充电盒"])
+    let bytes = try backup.encoded()
+    let copy = try BudsBackup.read(bytes)
+    precondition(copy.history == power && copy.usage == log && copy.fullParts == backup.fullParts)
+    var json = try JSONSerialization.jsonObject(with: bytes) as! [String: Any]
+    json["version"] = 9
+    let invalid = try JSONSerialization.data(withJSONObject: json)
+    precondition((try? BudsBackup.read(invalid)) == nil)
+    json["version"] = 1
+    json["threshold"] = 120
+    let badSetting = try JSONSerialization.data(withJSONObject: json)
+    precondition((try? BudsBackup.read(badSetting)) == nil)
+    precondition((try? BudsBackup.read(Data("{}".utf8))) == nil)
+}
+print("Power insights and backup checks passed")

@@ -1,7 +1,7 @@
 import ActivityKit
 import Foundation
 
-/// 管理电量实时活动。只在电量变化或超过 15 分钟没更新时才推送，减少耗电。
+/// 管理电量实时活动。只在电量变化或超过 10 分钟没更新时才推送，减少耗电。
 final class LiveActivityController {
     private var lastState: BatteryActivityAttributes.ContentState?
     private var lastUpdate = Date.distantPast
@@ -36,9 +36,9 @@ final class LiveActivityController {
 
         let now = state.date
         if !force, let lastState, lastState.sameValues(as: state),
-           now.timeIntervalSince(lastUpdate) < 900 { return }
+           now.timeIntervalSince(lastUpdate) < 600 { return }
 
-        let content = ActivityContent(state: state, staleDate: now.addingTimeInterval(3600))
+        let content = ActivityContent(state: state, staleDate: now.addingTimeInterval(900))
         lastState = state
         lastUpdate = now
 

@@ -6,6 +6,15 @@ struct UsageSession: Codable, Equatable {
     /// 最后一次确认耳机仍连着的时间。应用被系统结束时，用它估计结束时间。
     var lastSeen: Date
     var end: Date?
+    var leftDrain: EarDrain?
+    var rightDrain: EarDrain?
+
+    var drainText: String? {
+        var parts: [String] = []
+        if let n = leftDrain?.used { parts.append("左 \(n)%") }
+        if let n = rightDrain?.used { parts.append("右 \(n)%") }
+        return parts.isEmpty ? nil : parts.joined(separator: "  ·  ")
+    }
 
     var isOpen: Bool { end == nil }
     var finish: Date { end ?? lastSeen }
@@ -38,6 +47,21 @@ struct UsageLog: Codable, Equatable {
         let live = now.timeIntervalSince(sessions[last].lastSeen) <= Self.liveTolerance
         sessions[last].end = live ? now : sessions[last].lastSeen
         return .ended
+    }
+
+    mutating func recordLevels(_ levels: [BatteryPart: Int], at time: Date) {
+        guard let i = sessions.indices.last, sessions[i].isOpen, sessions[i].start <= time else { return }
+        var left = sessions[i].leftDrain ?? EarDrain()
+        var right = sessions[i].rightDrain ?? EarDrain()
+        left.add(levels[.left], at: time)
+        right.add(levels[.right], at: time)
+        sessions[i].leftDrain = left
+        sessions[i].rightDrain = right
+    }
+
+    mutating func closeOpenSession() {
+        guard let i = sessions.indices.last, sessions[i].isOpen else { return }
+        sessions[i].end = sessions[i].lastSeen
     }
 
     mutating func clear() { sessions.removeAll() }

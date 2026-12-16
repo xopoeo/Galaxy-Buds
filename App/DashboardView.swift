@@ -19,7 +19,7 @@ struct DashboardView: View {
 
     var body: some View {
         TabView(selection: $selection) {
-            HomeView(bluetooth: bluetooth)
+            HomeView(bluetooth: bluetooth) { selection = .history }
                 .tabItem { Label("耳机", systemImage: "earbuds") }
                 .tag(Tab.home)
             HistoryView(bluetooth: bluetooth)
@@ -41,6 +41,15 @@ struct DashboardView: View {
             MoreView(bluetooth: bluetooth)
                 .tabItem { Label("设置", systemImage: "gearshape") }
                 .tag(Tab.more)
+        }
+        .onOpenURL { url in
+            guard url.scheme == "xopoeo-buds" else { return }
+            switch url.host {
+            case "home": selection = .home
+            case "history": selection = .history
+            case "place": selection = finder.recordLocation ? .place : .more
+            default: break
+            }
         }
         .tint(Theme.accent)
         .preferredColorScheme(.dark)
