@@ -35,6 +35,7 @@ struct MiniRing: View {
     let title: String
     let value: Int?
     var line: CGFloat = 6
+    var charging = false
 
     var body: some View {
         VStack(spacing: 5) {
@@ -50,7 +51,10 @@ struct MiniRing: View {
                     .minimumScaleFactor(0.6).lineLimit(1)
             }
             .aspectRatio(1, contentMode: .fit)
-            Text(title).font(.caption2.weight(.medium)).foregroundStyle(.white.opacity(0.75))
+            HStack(spacing: 2) {
+                if charging { Image(systemName: "bolt.fill").font(.system(size: 9)).foregroundStyle(WidgetPalette.accent2) }
+                Text(title).font(.caption2.weight(.medium)).foregroundStyle(.white.opacity(0.75))
+            }
         }
     }
 }
@@ -85,10 +89,10 @@ struct WidgetView: View {
                 Spacer(minLength: 0)
             } else {
                 HStack(spacing: family == .systemSmall ? 10 : 18) {
-                    MiniRing(title: "左耳", value: reading?.left)
-                    MiniRing(title: "右耳", value: reading?.right)
+                    MiniRing(title: "左耳", value: reading?.left, charging: reading?.leftCharging == true)
+                    MiniRing(title: "右耳", value: reading?.right, charging: reading?.rightCharging == true)
                     if family != .systemSmall {
-                        MiniRing(title: "充电盒", value: reading?.box)
+                        MiniRing(title: "充电盒", value: reading?.box, charging: reading?.boxCharging == true)
                     }
                 }
                 if family == .systemSmall {

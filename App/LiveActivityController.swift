@@ -8,19 +8,18 @@ final class LiveActivityController {
 
     var available: Bool { ActivityAuthorizationInfo().areActivitiesEnabled }
 
-    func sync(enabled: Bool, left: Int?, right: Int?, box: Int?, force: Bool = false,
+    func sync(enabled: Bool, state: BatteryActivityAttributes.ContentState, force: Bool = false,
               log: @escaping (String) -> Void) {
         guard enabled else {
             end(log: log)
             return
         }
-        guard left != nil || right != nil || box != nil else { return }
+        guard state.left != nil || state.right != nil || state.box != nil else { return }
 
-        let now = Date()
-        if !force, let lastState, lastState.left == left, lastState.right == right, lastState.box == box,
+        let now = state.date
+        if !force, let lastState, lastState.sameValues(as: state),
            now.timeIntervalSince(lastUpdate) < 900 { return }
 
-        let state = BatteryActivityAttributes.ContentState(left: left, right: right, box: box, date: now)
         let content = ActivityContent(state: state, staleDate: now.addingTimeInterval(3600))
         lastState = state
         lastUpdate = now

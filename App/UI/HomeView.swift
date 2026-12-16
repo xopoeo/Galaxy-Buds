@@ -75,9 +75,12 @@ struct HomeView: View {
             }
             let layout = textSize.isAccessibilitySize ? AnyLayout(VStackLayout(spacing: 16)) : AnyLayout(HStackLayout(spacing: 10))
             layout {
-                BatteryRing(title: "左耳", symbol: "earbuds", value: bluetooth.levels[.left], source: bluetooth.batterySource[.left])
-                BatteryRing(title: "右耳", symbol: "earbuds", value: bluetooth.levels[.right], source: bluetooth.batterySource[.right])
-                BatteryRing(title: "充电盒", symbol: "earbuds.case", value: bluetooth.levels[.chargingCase], source: bluetooth.batterySource[.chargingCase])
+                BatteryRing(title: "左耳", symbol: "earbuds", value: bluetooth.levels[.left],
+                            source: bluetooth.batterySource[.left], charging: bluetooth.isCharging(.left))
+                BatteryRing(title: "右耳", symbol: "earbuds", value: bluetooth.levels[.right],
+                            source: bluetooth.batterySource[.right], charging: bluetooth.isCharging(.right))
+                BatteryRing(title: "充电盒", symbol: "earbuds.case", value: bluetooth.levels[.chargingCase],
+                            source: bluetooth.batterySource[.chargingCase], charging: bluetooth.isCharging(.chargingCase))
             }
         }.card()
     }

@@ -20,9 +20,9 @@ private struct LockScreenBattery: View {
                 if !stale { Text(state.date, style: .time).font(.caption2).foregroundStyle(.white.opacity(0.6)) }
             }
             HStack(spacing: 22) {
-                MiniRing(title: "左耳", value: state.left, line: 5)
-                MiniRing(title: "右耳", value: state.right, line: 5)
-                MiniRing(title: "充电盒", value: state.box, line: 5)
+                MiniRing(title: "左耳", value: state.left, line: 5, charging: state.leftCharging == true)
+                MiniRing(title: "右耳", value: state.right, line: 5, charging: state.rightCharging == true)
+                MiniRing(title: "充电盒", value: state.box, line: 5, charging: state.boxCharging == true)
             }
             .frame(height: 64)
         }

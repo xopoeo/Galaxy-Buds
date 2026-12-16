@@ -33,6 +33,7 @@ struct BatteryRing: View {
     let symbol: String
     let value: Int?
     var source: String?
+    var charging = false
 
     var body: some View {
         VStack(spacing: 10) {
@@ -46,7 +47,8 @@ struct BatteryRing: View {
                         .animation(.smooth, value: value)
                 }
                 VStack(spacing: 2) {
-                    Image(systemName: symbol).font(.footnote).foregroundStyle(.secondary)
+                    Image(systemName: charging ? "bolt.fill" : symbol).font(.footnote)
+                        .foregroundStyle(charging ? Theme.accent2 : .secondary)
                     Text(value.map { "\($0)%" } ?? "--")
                         .font(.title3.bold()).monospacedDigit()
                         .contentTransition(.numericText())
@@ -56,8 +58,8 @@ struct BatteryRing: View {
             .frame(maxWidth: 104)
             VStack(spacing: 2) {
                 Text(title).font(.subheadline.weight(.medium))
-                Text(value == nil ? "暂不可用" : (source ?? " "))
-                    .font(.caption2).foregroundStyle(.secondary)
+                Text(value == nil ? "暂不可用" : (charging ? "充电中" : (source ?? " ")))
+                    .font(.caption2).foregroundStyle(charging ? Theme.accent2 : .secondary)
             }
         }
         .frame(maxWidth: .infinity)

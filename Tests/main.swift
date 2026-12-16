@@ -82,6 +82,21 @@ precondition(candidateFrame.a == nil && candidateFrame.validBatteryCount == 2)
 precondition(candidateFrame.rawValues == [44, 0xE4, 88])
 precondition(AdvertisementDecoder.chargingCandidate(candidateFrame.rawValues[1]) == 100)
 
+// 充电状态：趋势和标志位。
+var tracker = ChargeTracker()
+let t0 = Date(timeIntervalSince1970: 1_000_000)
+precondition(tracker.update(level: 50, flagged: false, now: t0) == false && tracker.state == .unknown)
+precondition(tracker.update(level: 50, flagged: false, now: t0 + 30) == false && tracker.state == .unknown)
+precondition(tracker.update(level: 51, flagged: false, now: t0 + 60) && tracker.isCharging)
+precondition(tracker.update(level: 51, flagged: false, now: t0 + 120) == false && tracker.isCharging)
+precondition(tracker.update(level: 51, flagged: false, now: t0 + 60 + 600) && tracker.state == .idle)
+precondition(tracker.update(level: 49, flagged: false, now: t0 + 1000) == false && tracker.state == .idle)
+precondition(tracker.update(level: nil, flagged: false, now: t0 + 1100) == false)
+precondition(tracker.update(level: 49, flagged: true, now: t0 + 1200) && tracker.isCharging)
+precondition(tracker.update(level: 49, flagged: false, now: t0 + 1300) && tracker.state == .idle)
+tracker.reset()
+precondition(tracker.state == .unknown)
+
 // Advertising-only frame: still recognised as Buds, but no battery block.
 let advertisingOnly = Data(frame.prefix(26))
 precondition(AdvertisementDecoder.isBudsFrame(advertisingOnly))

@@ -5,6 +5,9 @@ struct Reading: Codable {
     let left: Int?
     let right: Int?
     let box: Int?
+    var leftCharging: Bool?
+    var rightCharging: Bool?
+    var boxCharging: Bool?
 
     static var group: String {
         let original = "group.io.github.xopoeo.galaxybuds"

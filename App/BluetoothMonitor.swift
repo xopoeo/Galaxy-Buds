@@ -74,6 +74,9 @@ final class BluetoothMonitor: NSObject, ObservableObject {
     @Published private(set) var events: [DiagnosticEvent] = []
     @Published private(set) var deviceName: String?
     @Published private(set) var batterySource: [BatteryPart: String] = [:]
+    /// 根据广播电量变化推断出的充电状态。没有数据的部分不在字典里。
+    @Published private(set) var charging: [BatteryPart: Bool] = [:]
+    private var chargeTrackers: [BatteryPart: ChargeTracker] = [:]
     @Published private(set) var status = "打开充电盒，将耳机靠近 iPhone。"
     @Published var captureAll = false
     @Published private(set) var controlMessage: String?
@@ -544,6 +547,8 @@ final class BluetoothMonitor: NSObject, ObservableObject {
     private func select(_ candidate: NearbyDevice) {
         guard selectedID != candidate.id else { return }
         if selectedID != nil {
+            chargeTrackers = [:]
+            charging = [:]
             levels = [:]
             batterySource = [:]
             lastReading = nil
@@ -568,9 +573,23 @@ final class BluetoothMonitor: NSObject, ObservableObject {
         if advertisedToken == nil, selected, decoded.hasBatteryValues { advertisedToken = token }
         guard advertisedToken == token else { return [:] }
         if lastBroadcast == nil { lastBroadcast = Date() }
-        broadcastLevels[.left] = decoded.a
-        broadcastLevels[.right] = decoded.b
-        broadcastLevels[.chargingCase] = decoded.caseLevel
+        // 广播电量区顺序：充电盒、左耳、右耳。
+        let parts: [(part: BatteryPart, level: Int?)] = [
+            (.chargingCase, decoded.caseLevel), (.left, decoded.a), (.right, decoded.b)
+        ]
+        for (index, entry) in parts.enumerated() {
+            var level = entry.level
+            var flagged = false
+            // 带 0x80 标志的字节：只有换算后的电量和上次读数接近时才采信。
+            if level == nil, index < decoded.rawValues.count,
+               let candidate = AdvertisementDecoder.chargingCandidate(decoded.rawValues[index]),
+               let known = levels[entry.part], abs(known - candidate) <= 15 {
+                level = candidate
+                flagged = true
+            }
+            broadcastLevels[entry.part] = level
+            trackCharge(entry.part, level: level, flagged: flagged, decoded: decoded)
+        }
         updateLevels()
         if link == .idle, !broadcastLevels.isEmpty {
             let message = "已从耳机的 BLE 广播读取电量。"
@@ -579,6 +598,25 @@ final class BluetoothMonitor: NSObject, ObservableObject {
             status = "已收到耳机广播，电量暂不可用。"
         }
         return ["三星电量区原始值": DiagnosticValue.display(Data(decoded.rawValues))]
+    }
+
+    private func trackCharge(_ part: BatteryPart, level: Int?, flagged: Bool, decoded: AdvertisedBattery) {
+        var tracker = chargeTrackers[part] ?? ChargeTracker()
+        let changed = tracker.update(level: level, flagged: flagged, now: Date())
+        chargeTrackers[part] = tracker
+        guard changed else { return }
+        charging[part] = tracker.isCharging
+        // 记录完整帧，方便用真机的插拔对比确认广播里是否有充电标志。
+        log("充电状态变化", selectedID, [
+            "部分": part.rawValue,
+            "状态": tracker.isCharging ? "充电中" : "未充电",
+            "依据": tracker.reason,
+            "电量": level.map(String.init) ?? "无",
+            "电量区原始值": DiagnosticValue.display(Data(decoded.rawValues)),
+            "状态字节": decoded.status.map { String(format: "%02X", $0) } ?? "无",
+            "尾部字节": DiagnosticValue.display(Data(decoded.suffix)),
+            "完整帧": decoded.frameHex
+        ])
     }
 
     private func inspect(_ peripheral: CBPeripheral) {
@@ -639,7 +677,9 @@ final class BluetoothMonitor: NSObject, ObservableObject {
         }
         let now = Date()
         if !current.isEmpty, levels != current || (scanning || reading) && now.timeIntervalSince(lastShared ?? .distantPast) >= Double(max(12, refreshInterval)) {
-            Reading(date: now, left: current[.left], right: current[.right], box: current[.chargingCase]).save()
+            Reading(date: now, left: current[.left], right: current[.right], box: current[.chargingCase],
+                    leftCharging: isCharging(.left), rightCharging: isCharging(.right),
+                    boxCharging: isCharging(.chargingCase)).save()
             lastShared = now
             lastReading = now
             if Reading.defaults != nil {
@@ -685,9 +725,20 @@ final class BluetoothMonitor: NSObject, ObservableObject {
 
     var liveActivityAllowed: Bool { liveActivity.available }
 
+    /// 是否应当显示“充电中”。超过 15 分钟没有新读数时，不再显示。
+    func isCharging(_ part: BatteryPart) -> Bool {
+        guard charging[part] == true, let last = lastReading else { return false }
+        return Date().timeIntervalSince(last) < 900
+    }
+
     private func syncLiveActivity(force: Bool = false) {
-        liveActivity.sync(enabled: liveActivityEnabled, left: levels[.left], right: levels[.right],
-                          box: levels[.chargingCase], force: force) { [weak self] message in
+        let state = BatteryActivityAttributes.ContentState(
+            left: levels[.left], right: levels[.right], box: levels[.chargingCase], date: Date(),
+            leftCharging: levels[.left] == nil ? nil : isCharging(.left),
+            rightCharging: levels[.right] == nil ? nil : isCharging(.right),
+            boxCharging: levels[.chargingCase] == nil ? nil : isCharging(.chargingCase)
+        )
+        liveActivity.sync(enabled: liveActivityEnabled, state: state, force: force) { [weak self] message in
             self?.log("实时活动", nil, ["信息": message])
         }
     }
