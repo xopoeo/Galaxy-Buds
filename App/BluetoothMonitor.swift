@@ -152,10 +152,11 @@ final class BluetoothMonitor: NSObject, ObservableObject {
     }
 
     var connectionSummary: String {
-        if audioRouted { return "音频正在输出到 Buds FE" }
+        if audioRouted { return "已连接" }
         if link != .idle { return link.title }
-        if lastBroadcast != nil { return "已识别 Buds FE · 广播电量" }
-        return scanning ? "正在查找耳机" : "等待耳机广播"
+        // 最近 15 分钟内读到过电量，说明耳机在广播，只是没有和手机连成音频设备。
+        if let last = lastReading, Date().timeIntervalSince(last) < 900 { return "仅检测到广播" }
+        return scanning ? "正在查找耳机" : "未连接"
     }
 
     @Published private var lastBroadcast: Date?
