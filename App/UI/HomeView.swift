@@ -77,7 +77,7 @@ struct HomeView: View {
     }
 
     private var hero: some View {
-        VStack(spacing: 20) {
+        VStack(spacing: 24) {
             ZStack {
                 Circle().fill(Theme.accent.opacity(0.35)).frame(width: 180, height: 180).blur(radius: 50)
                 Image("BudsFE")
@@ -85,19 +85,20 @@ struct HomeView: View {
                     .frame(maxWidth: 230, maxHeight: 140)
                     .accessibilityHidden(true)
             }
-            let layout = textSize.isAccessibilitySize ? AnyLayout(VStackLayout(spacing: 16)) : AnyLayout(HStackLayout(spacing: 10))
-            if let remaining = remainingText {
-                Label(remaining, systemImage: "clock")
-                    .font(.footnote.weight(.medium)).foregroundStyle(.secondary)
-            }
-            layout {
+            // 左右耳机并排，间距拉开；充电盒单独放在下面一行。
+            let earbuds = textSize.isAccessibilitySize ? AnyLayout(VStackLayout(spacing: 20)) : AnyLayout(HStackLayout(alignment: .top, spacing: 36))
+            earbuds {
                 BatteryRing(title: "左耳", symbol: "earbuds", value: bluetooth.levels[.left],
                             source: bluetooth.batterySource[.left], charging: bluetooth.isCharging(.left))
                 BatteryRing(title: "右耳", symbol: "earbuds", value: bluetooth.levels[.right],
                             source: bluetooth.batterySource[.right], charging: bluetooth.isCharging(.right))
-                BatteryRing(title: "充电盒", symbol: "earbuds.case", value: bluetooth.levels[.chargingCase],
-                            source: bluetooth.batterySource[.chargingCase], charging: bluetooth.isCharging(.chargingCase))
             }
+            .padding(.horizontal, 12)
+            if let remaining = remainingText {
+                Label(remaining, systemImage: "clock")
+                    .font(.footnote.weight(.medium)).foregroundStyle(.secondary)
+            }
+            CaseBatteryRow(value: bluetooth.levels[.chargingCase], charging: bluetooth.isCharging(.chargingCase))
         }.card()
     }
 

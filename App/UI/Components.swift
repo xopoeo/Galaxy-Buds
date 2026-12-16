@@ -55,14 +55,58 @@ struct BatteryRing: View {
                 }
             }
             .aspectRatio(1, contentMode: .fit)
-            .frame(maxWidth: 104)
+            .frame(maxWidth: 124)
             VStack(spacing: 2) {
                 Text(title).font(.subheadline.weight(.medium))
-                Text(value == nil ? "暂不可用" : (charging ? "充电中" : (source ?? " ")))
+                Text(value == nil ? "未连接" : (charging ? "充电中" : (source ?? " ")))
                     .font(.caption2).foregroundStyle(charging ? Theme.accent2 : .secondary)
             }
         }
         .frame(maxWidth: .infinity)
+        .accessibilityElement(children: .combine)
+    }
+}
+
+// MARK: 充电盒电量条
+
+/// 充电盒单独一行：图标、名称、百分比和一条进度条。
+struct CaseBatteryRow: View {
+    let value: Int?
+    var charging = false
+
+    var body: some View {
+        HStack(spacing: 14) {
+            Image(systemName: charging ? "bolt.fill" : "earbuds.case")
+                .font(.title3)
+                .foregroundStyle(charging ? Theme.accent2 : .secondary)
+                .frame(width: 44, height: 44)
+                .background(Color.white.opacity(0.08), in: RoundedRectangle(cornerRadius: 14, style: .continuous))
+            VStack(alignment: .leading, spacing: 8) {
+                HStack {
+                    Text("充电盒").font(.subheadline.weight(.medium))
+                    if charging {
+                        Text("充电中").font(.caption).foregroundStyle(Theme.accent2)
+                    }
+                    Spacer()
+                    Text(value.map { "\($0)%" } ?? "未连接")
+                        .font(value == nil ? .subheadline : .headline.bold())
+                        .foregroundStyle(value == nil ? .secondary : .primary)
+                        .monospacedDigit()
+                }
+                GeometryReader { proxy in
+                    ZStack(alignment: .leading) {
+                        Capsule().fill(Color.white.opacity(0.10))
+                        if let value {
+                            Capsule().fill(Theme.batteryColor(value).gradient)
+                                .frame(width: max(8, proxy.size.width * CGFloat(value) / 100))
+                        }
+                    }
+                }
+                .frame(height: 8)
+            }
+        }
+        .padding(14)
+        .background(Color.white.opacity(0.05), in: RoundedRectangle(cornerRadius: 22, style: .continuous))
         .accessibilityElement(children: .combine)
     }
 }
