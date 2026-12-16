@@ -108,7 +108,7 @@ struct DiagnosticsView: View {
     // MARK: 设备和事件
 
     private var devicesSection: some View {
-        Section("附近设备") {
+        Section {
             if visibleDevices.isEmpty {
                 Text("暂无候选设备").foregroundStyle(.secondary)
             }
@@ -118,6 +118,9 @@ struct DiagnosticsView: View {
                 } label: {
                     VStack(alignment: .leading, spacing: 4) {
                         Text(device.name).foregroundStyle(.primary)
+                        if let detail = device.detail {
+                            Text(detail).font(.caption).foregroundStyle(.secondary)
+                        }
                         Text(device.identification + (device.rssi.map { " · \($0) dBm" } ?? ""))
                             .font(.caption).foregroundStyle(.secondary)
                     }
@@ -127,6 +130,10 @@ struct DiagnosticsView: View {
             if bluetooth.link == .connected || bluetooth.link == .connecting {
                 Button("断开 BLE 连接") { bluetooth.disconnect() }
             }
+        } header: {
+            Text("附近设备")
+        } footer: {
+            Text("手机蓝牙设置里的名字来自经典蓝牙扫描，第三方应用拿不到。这里只能看到 BLE 广播，大多数广播不带名字，所以根据厂商和广播类型推断，名字后面的四位是设备标识的末尾。")
         }
         .listRowBackground(Theme.cardFill)
     }

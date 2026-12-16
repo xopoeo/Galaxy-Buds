@@ -11,11 +11,15 @@ struct NearbyDevice: Identifiable {
     let target: Bool
     let samsung: Bool
     let connectable: Bool
+    /// 名字是否来自广播或系统。false 表示是根据厂商推断出来的称呼。
+    var named = true
+    /// 厂商、广播类型、服务等可读描述。
+    var detail: String?
 
     var identification: String {
         if target { return connectable ? "Buds FE · 支持尝试 BLE 连接" : "Buds FE · 可接收广播" }
         if samsung { return "三星广播或服务 · 型号待确认" }
-        return "型号待确认"
+        return "其他 BLE 设备"
     }
 }
 
@@ -492,7 +496,6 @@ final class BluetoothMonitor: NSObject, ObservableObject {
 
     func pause() {
         foreground = false
-        finder.setFinding(false)
         // 回到主屏幕前，让小组件拿到最新数据。
         // 只在本次运行已经读到过新电量时才写，避免把启动时的旧缓存标成“刚刚读取”。
         if lastShared != nil, !levels.isEmpty { shareReading(levels, force: true) }
@@ -547,22 +550,13 @@ final class BluetoothMonitor: NSObject, ObservableObject {
         DispatchQueue.main.asyncAfter(deadline: .now() + 10, execute: deadline)
     }
 
-    /// 开始持续扫描，用于查找耳机。离开页面或应用进入后台时停止。
-    func startFinding() {
-        guard state == .poweredOn else { return }
-        finder.setFinding(true)
-        log("开始查找耳机", selectedID)
-        beginScan(continuous: true)
+    /// 切到“耳机”页或回到前台时调用：没有在扫描就立即读一次电量。
+    func refreshOnShow() {
+        guard state == .poweredOn, !scanning, !reading else { return }
+        refresh()
     }
 
-    func stopFinding() {
-        guard finder.finding else { return }
-        finder.setFinding(false)
-        stopScan()
-        log("停止查找耳机", selectedID)
-    }
-
-    private func beginScan(continuous: Bool = false) {
+    private func beginScan() {
         stopScan()
         advertisements.removeAll()
         devices.removeAll { $0.id != active?.identifier && $0.id != selectedID }
@@ -591,10 +585,7 @@ final class BluetoothMonitor: NSObject, ObservableObject {
             }
         }
         scanDeadline = deadline
-        // 查找耳机时持续扫描，不设 12 秒超时。
-        if !continuous && !finder.finding {
-            DispatchQueue.main.asyncAfter(deadline: .now() + 12, execute: deadline)
-        }
+        DispatchQueue.main.asyncAfter(deadline: .now() + 12, execute: deadline)
     }
 
     private func stopScan() {
@@ -606,16 +597,23 @@ final class BluetoothMonitor: NSObject, ObservableObject {
 
     @discardableResult
     private func register(_ peripheral: CBPeripheral, advertisedName: String?, rssi: Int?, samsung: Bool,
-                          modelMatch: Bool?, connectable: Bool) -> NearbyDevice {
+                          modelMatch: Bool?, connectable: Bool, fallbackName: String? = nil,
+                          detail: String? = nil) -> NearbyDevice {
         let id = peripheral.identifier
         let old = devices.first { $0.id == id }
         let names = [advertisedName, peripheral.name].compactMap { $0 }
-        let name = names.first(where: Self.matchesTarget) ?? names.first ?? old?.name ?? "未命名设备"
-        let candidate = NearbyDevice(
+        let known = names.first(where: Self.matchesTarget) ?? names.first
+        let oldNamed = old?.named == true
+        // 没有名字时，用厂商推断的称呼加标识后四位，方便区分同类设备。
+        let inferred = fallbackName.map { "\($0) · \(String(id.uuidString.suffix(4)))" }
+        let name = known ?? (oldNamed ? (old?.name ?? "未命名设备") : (inferred ?? old?.name ?? "未命名设备"))
+        var candidate = NearbyDevice(
             id: id, name: name, rssi: rssi ?? old?.rssi,
             target: modelMatch ?? (old?.target == true || names.contains(where: Self.matchesTarget)),
             samsung: samsung || old?.samsung == true, connectable: connectable
         )
+        candidate.named = known != nil || oldNamed
+        candidate.detail = old?.detail ?? detail
         peripherals[id] = peripheral
         if let index = devices.firstIndex(where: { $0.id == id }) {
             if old?.name != name || old?.target != candidate.target || old?.samsung != candidate.samsung
@@ -955,18 +953,23 @@ extension BluetoothMonitor: CBCentralManagerDelegate {
         let serviceIDs = advertisementData[CBAdvertisementDataServiceUUIDsKey] as? [CBUUID] ?? []
         let serviceData = advertisementData[CBAdvertisementDataServiceDataKey] as? [CBUUID: Data] ?? [:]
         let rssi = RSSI.intValue == 127 ? nil : RSSI.intValue
+        let label = DeviceLabeler.describe(
+            manufacturer: manufacturer,
+            serviceUUIDs: serviceIDs.map(\.uuidString) + serviceData.keys.map(\.uuidString),
+            model: identity.model)
         let candidate = register(peripheral,
             advertisedName: name, rssi: rssi,
             samsung: vendorMatch || serviceIDs.contains(UUIDs.samsung) || serviceData[UUIDs.samsung] != nil,
             modelMatch: identity.model == .unknown ? nil : identity.model.id == "budsfe",
             connectable: (advertisementData[CBAdvertisementDataIsConnectable] as? NSNumber)?.boolValue == true
-                || peripheral.state == .connected
+                || peripheral.state == .connected,
+            fallbackName: label.title, detail: label.detail
         )
         if candidate.connectable && (serviceIDs.contains(UUIDs.samsung) || serviceData[UUIDs.samsung] != nil) {
             vendorPeers = vendorPeers.filter { Date().timeIntervalSince($0.value.seen) < 30 }
             vendorPeers[peripheral.identifier] = (peripheral, Date())
         }
-        if candidate.target { finder.sighting(rssi: rssi) }
+        if candidate.target { finder.sighting() }
         if candidate.target || candidate.samsung {
             probeStats.samsungAdvertisements += 1
             if candidate.connectable { probeStats.connectableSamsung += 1 }
@@ -982,6 +985,8 @@ extension BluetoothMonitor: CBCentralManagerDelegate {
                 advertisements[candidate.id] = (fields, now)
                 var snapshot = fields
                 snapshot["设备名称"] = candidate.name
+                snapshot["名称来源"] = candidate.named ? "广播或系统" : "根据厂商推断"
+                if let detail = candidate.detail { snapshot["广播描述"] = detail }
                 snapshot["RSSI"] = rssi.map { String($0) } ?? "不可用"
                 snapshot.merge(decodedFields, uniquingKeysWith: { _, new in new })
                 log("BLE 广播", candidate.id, snapshot)

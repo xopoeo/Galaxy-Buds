@@ -1,27 +1,46 @@
 import AVFoundation
 import SwiftUI
 
-/// 根视图：四个标签页。具体页面在 App/UI 下。
+/// 根视图：底部标签页。具体页面在 App/UI 下。
 struct DashboardView: View {
     @ObservedObject var bluetooth: BluetoothMonitor
+    @ObservedObject private var finder: FinderModel
     @Environment(\.scenePhase) private var scenePhase
+    @State private var selection = Tab.home
+
+    private enum Tab: Hashable {
+        case home, history, place, sound, features, more
+    }
+
+    init(bluetooth: BluetoothMonitor) {
+        self.bluetooth = bluetooth
+        _finder = ObservedObject(wrappedValue: bluetooth.finder)
+    }
 
     var body: some View {
-        TabView {
+        TabView(selection: $selection) {
             HomeView(bluetooth: bluetooth)
                 .tabItem { Label("耳机", systemImage: "earbuds") }
+                .tag(Tab.home)
             HistoryView(bluetooth: bluetooth)
                 .tabItem { Label("历史", systemImage: "chart.xyaxis.line") }
-            FinderView(bluetooth: bluetooth, finder: bluetooth.finder)
-                .tabItem { Label("查找", systemImage: "location.magnifyingglass") }
+                .tag(Tab.history)
+            if finder.recordLocation {
+                FinderView(finder: finder)
+                    .tabItem { Label("位置", systemImage: "mappin.and.ellipse") }
+                    .tag(Tab.place)
+            }
             if bluetooth.showControls {
                 SoundView(bluetooth: bluetooth)
                     .tabItem { Label("声音", systemImage: "slider.horizontal.3") }
+                    .tag(Tab.sound)
                 FeaturesView(bluetooth: bluetooth)
                     .tabItem { Label("功能", systemImage: "square.grid.2x2") }
+                    .tag(Tab.features)
             }
             MoreView(bluetooth: bluetooth)
                 .tabItem { Label("更多", systemImage: "ellipsis.circle") }
+                .tag(Tab.more)
         }
         .tint(Theme.accent)
         .preferredColorScheme(.dark)
@@ -31,6 +50,10 @@ struct DashboardView: View {
         .onChange(of: scenePhase) { _, phase in
             if phase == .active { bluetooth.resume() }
             if phase == .background { bluetooth.pause() }
+        }
+        // 切换到“耳机”页时立即读一次电量。
+        .onChange(of: selection) { _, tab in
+            if tab == .home { bluetooth.refreshOnShow() }
         }
     }
 }

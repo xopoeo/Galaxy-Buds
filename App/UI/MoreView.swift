@@ -41,6 +41,13 @@ struct MoreView: View {
                 .listRowBackground(Theme.cardFill)
 
                 Section {
+                    LocationToggleRow(finder: bluetooth.finder)
+                } footer: {
+                    Text("收到耳机广播时，记下手机当时所在的位置，在「位置」页的地图上查看。关闭后不再定位，「位置」页也会隐藏。")
+                }
+                .listRowBackground(Theme.cardFill)
+
+                Section {
                     Toggle(isOn: $bluetooth.showControls) {
                         Label("显示声音和功能页", systemImage: "slider.horizontal.3")
                     }
@@ -83,6 +90,18 @@ struct MoreView: View {
             .screen()
             .navigationTitle("更多")
         }
+    }
+}
+
+/// 单独观察 FinderModel，开关状态才会随之刷新。
+private struct LocationToggleRow: View {
+    @ObservedObject var finder: FinderModel
+
+    var body: some View {
+        Toggle(isOn: $finder.recordLocation) {
+            Label("记录耳机位置", systemImage: "mappin.and.ellipse")
+        }
+        .tint(Theme.accent)
     }
 }
 

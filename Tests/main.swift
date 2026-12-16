@@ -153,6 +153,17 @@ precondition(totals.count == 2 && totals[0].seconds == 3600 && totals[1].seconds
 let usageData = try! JSONEncoder().encode(usage)
 precondition(try! JSONDecoder().decode(UsageLog.self, from: usageData) == usage)
 
+// 设备描述。
+let appleAd = DeviceLabeler.describe(manufacturer: data("4C 00 10 05 01 02 03"), serviceUUIDs: [], model: nil)
+precondition(appleAd.title == "Apple 设备" && appleAd.detail.contains("附近信息"))
+let unknownAd = DeviceLabeler.describe(manufacturer: data("EE EE 01"), serviceUUIDs: [], model: nil)
+precondition(unknownAd.title == nil && unknownAd.detail.contains("0xEEEE"))
+let serviceAd = DeviceLabeler.describe(manufacturer: nil, serviceUUIDs: ["FE2C", "180F"], model: nil)
+precondition(serviceAd.detail.contains("Google Fast Pair") && serviceAd.detail.contains("电池"))
+let feAd = DeviceLabeler.describe(manufacturer: feFrame, serviceUUIDs: [], model: BudsModel.detect(modelNumber: "SM-R400"))
+precondition(feAd.title == "Galaxy Buds FE" && feAd.detail.contains("三星耳机"))
+precondition(DeviceLabeler.describe(manufacturer: nil, serviceUUIDs: [], model: nil).detail == "没有可识别的广播信息")
+
 // Advertising-only frame: still recognised as Buds, but no battery block.
 let advertisingOnly = Data(frame.prefix(26))
 precondition(AdvertisementDecoder.isBudsFrame(advertisingOnly))

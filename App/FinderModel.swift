@@ -11,39 +11,13 @@ struct SeenPlace: Codable, Equatable {
     var coordinate: CLLocationCoordinate2D { CLLocationCoordinate2D(latitude: latitude, longitude: longitude) }
 }
 
-/// 查找耳机：根据广播信号强度判断远近，并记录耳机最后出现的时间和位置。
+/// 记录耳机最后出现的时间和位置。
 /// 独立于蓝牙监视器，避免每条广播都刷新其他页面。
 final class FinderModel: NSObject, ObservableObject, CLLocationManagerDelegate {
-    enum Proximity: Int {
-        case veryFar, far, near, veryNear
-
-        var title: String {
-            switch self {
-            case .veryNear: return "很近"
-            case .near: return "较近"
-            case .far: return "较远"
-            case .veryFar: return "很远"
-            }
-        }
-
-        /// 0...4 格信号。
-        var bars: Int { rawValue + 1 }
-
-        init(rssi: Int) {
-            if rssi >= -55 { self = .veryNear }
-            else if rssi >= -70 { self = .near }
-            else if rssi >= -85 { self = .far }
-            else { self = .veryFar }
-        }
-    }
-
-    @Published private(set) var finding = false
-    /// 平滑后的信号强度（dBm）。
-    @Published private(set) var signal: Int?
-    @Published private(set) var signalDate: Date?
     @Published private(set) var lastSeen: Date?
     @Published private(set) var place: SeenPlace?
     @Published private(set) var locationDenied = false
+    /// 总开关：关闭后不再定位，“位置”页也会隐藏。
     @Published var recordLocation = UserDefaults.standard.object(forKey: "finderRecordLocation") as? Bool ?? true {
         didSet {
             UserDefaults.standard.set(recordLocation, forKey: "finderRecordLocation")
@@ -52,8 +26,6 @@ final class FinderModel: NSObject, ObservableObject, CLLocationManagerDelegate {
     }
 
     private let manager = CLLocationManager()
-    private var smoothed: Double?
-    private var lastSignalPublish = Date.distantPast
     private var lastSeenPublish = Date.distantPast
     private var lastLocationRequest = Date.distantPast
     private var pendingSighting: Date?
@@ -74,30 +46,16 @@ final class FinderModel: NSObject, ObservableObject, CLLocationManagerDelegate {
         updateDenied()
     }
 
-    func setFinding(_ value: Bool) {
-        guard finding != value else { return }
-        finding = value
-        smoothed = nil
-        if !value { signal = nil }
-    }
-
     /// 每收到一条耳机广播调用一次。
-    func sighting(rssi: Int?) {
+    func sighting() {
+        guard recordLocation else { return }
         let now = Date()
-        if let rssi {
-            smoothed = smoothed.map { $0 * 0.7 + Double(rssi) * 0.3 } ?? Double(rssi)
-        }
-        if finding, now.timeIntervalSince(lastSignalPublish) >= 0.5 {
-            lastSignalPublish = now
-            signal = smoothed.map { Int($0.rounded()) }
-            signalDate = now
-        }
         if now.timeIntervalSince(lastSeenPublish) >= 5 {
             lastSeenPublish = now
             lastSeen = now
             UserDefaults.standard.set(now.timeIntervalSince1970, forKey: Self.seenKey)
         }
-        if recordLocation, now.timeIntervalSince(lastLocationRequest) >= 60 {
+        if now.timeIntervalSince(lastLocationRequest) >= 60 {
             lastLocationRequest = now
             pendingSighting = now
             requestLocationIfAllowed()
@@ -106,7 +64,9 @@ final class FinderModel: NSObject, ObservableObject, CLLocationManagerDelegate {
 
     func clearPlace() {
         place = nil
+        lastSeen = nil
         UserDefaults.standard.removeObject(forKey: Self.placeKey)
+        UserDefaults.standard.removeObject(forKey: Self.seenKey)
     }
 
     // MARK: 定位
