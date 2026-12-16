@@ -101,11 +101,28 @@ struct WidgetHelpView: View {
             Section("电量共享") {
                 Label(Reading.defaults == nil ? "主应用无法访问共享容器" : "主应用可访问共享容器",
                       systemImage: Reading.defaults == nil ? "xmark.circle" : "checkmark.circle")
-                Text("桌面小组件需要主应用和小组件共用下方的应用组，这要求签名用的描述文件包含「应用组」权限。通用型企业描述文件通常不包含，此时桌面小组件无法显示电量。")
+                Text("桌面小组件需要主应用和小组件共用一个应用组，这要求签名用的描述文件包含「应用组」权限。应用会自动检测描述文件授权的应用组，并在下方「应用组检测」里列出每个的可用情况。")
                     .font(.footnote).foregroundStyle(.secondary)
                 Text("没有应用组权限时，请使用「更多」里的「锁屏和灵动岛电量」，它不依赖应用组。")
                     .font(.footnote).foregroundStyle(.secondary)
-                Text(Reading.group).font(.footnote.monospaced()).textSelection(.enabled)
+                LabeledContent("使用的应用组") {
+                    Text(Reading.defaults == nil ? "无" : Reading.group)
+                        .font(.footnote.monospaced()).textSelection(.enabled)
+                }
+            }
+            .listRowBackground(Theme.cardFill)
+            Section("应用组检测") {
+                ForEach(Reading.probes, id: \.name) { probe in
+                    VStack(alignment: .leading, spacing: 3) {
+                        HStack {
+                            Text(probe.accessible ? "可用" : "不可用")
+                                .font(.caption.weight(.semibold))
+                                .foregroundStyle(probe.accessible ? Theme.good : Theme.warning)
+                            Text(probe.source).font(.caption).foregroundStyle(.secondary)
+                        }
+                        Text(probe.name).font(.footnote.monospaced()).textSelection(.enabled)
+                    }
+                }
             }
             .listRowBackground(Theme.cardFill)
             Section("添加到主屏幕") {
