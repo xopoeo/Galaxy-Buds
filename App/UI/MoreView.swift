@@ -22,6 +22,35 @@ struct MoreView: View {
                 .listRowBackground(Theme.cardFill)
 
                 Section {
+                    Toggle(isOn: $bluetooth.alertsEnabled) {
+                        Label("低电量和充满提醒", systemImage: "bell.badge")
+                    }
+                    .tint(Theme.accent)
+                    if bluetooth.alertsEnabled {
+                        Picker(selection: $bluetooth.alertThreshold) {
+                            ForEach([10, 15, 20, 30], id: \.self) { Text("\($0)%").tag($0) }
+                        } label: {
+                            Label("低电量阈值", systemImage: "battery.25")
+                        }
+                    }
+                } footer: {
+                    Text(bluetooth.alertsDenied
+                         ? "系统没有允许通知。请在 iPhone「设置」中打开本应用的通知，再重新开启。"
+                         : "只在应用运行并收到耳机电量时提醒。应用被关闭后无法监测。")
+                }
+                .listRowBackground(Theme.cardFill)
+
+                Section {
+                    Toggle(isOn: $bluetooth.showControls) {
+                        Label("显示声音和功能页", systemImage: "slider.horizontal.3")
+                    }
+                    .tint(Theme.accent)
+                } footer: {
+                    Text("第一代 Buds FE 在 iPhone 上没有可用的控制通道，这两页默认隐藏。仅用于测试。")
+                }
+                .listRowBackground(Theme.cardFill)
+
+                Section {
                     Toggle(isOn: $bluetooth.liveActivityEnabled) {
                         Label("锁屏和灵动岛电量", systemImage: "platter.filled.top.iphone")
                     }

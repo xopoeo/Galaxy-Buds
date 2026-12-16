@@ -1,0 +1,87 @@
+import Foundation
+import UserNotifications
+
+/// 电量历史的磁盘存储。
+enum BatteryHistoryStore {
+    private static var url: URL {
+        let base = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
+        try? FileManager.default.createDirectory(at: base, withIntermediateDirectories: true)
+        return base.appendingPathComponent("battery-history.json")
+    }
+
+    static func load() -> BatteryHistory {
+        guard let data = try? Data(contentsOf: url),
+              let history = try? JSONDecoder().decode(BatteryHistory.self, from: data) else { return BatteryHistory() }
+        return history
+    }
+
+    static func save(_ history: BatteryHistory) {
+        guard let data = try? JSONEncoder().encode(history) else { return }
+        try? data.write(to: url, options: .atomic)
+    }
+}
+
+/// 低电量和充满提醒。只在应用运行并收到新电量时才会触发。
+final class BatteryAlerts {
+    private final class Delegate: NSObject, UNUserNotificationCenterDelegate {
+        /// 应用在前台时也显示横幅。
+        func userNotificationCenter(_ center: UNUserNotificationCenter, willPresent notification: UNNotification,
+                                    withCompletionHandler completionHandler: @escaping (UNNotificationPresentationOptions) -> Void) {
+            completionHandler([.banner, .sound])
+        }
+    }
+
+    private static let delegate = Delegate()
+    private var lowNotified: Set<BatteryPart> = []
+    private var fullNotified: Set<BatteryPart> = []
+
+    init() {
+        UNUserNotificationCenter.current().delegate = Self.delegate
+    }
+
+    func requestAuthorization(completion: @escaping (Bool) -> Void) {
+        UNUserNotificationCenter.current().requestAuthorization(options: [.alert, .sound]) { granted, _ in
+            DispatchQueue.main.async { completion(granted) }
+        }
+    }
+
+    func reset() {
+        lowNotified.removeAll()
+        fullNotified.removeAll()
+    }
+
+    func evaluate(levels: [BatteryPart: Int], isCharging: (BatteryPart) -> Bool, threshold: Int,
+                  log: (String) -> Void) {
+        for part in BatteryPart.allCases {
+            guard let level = levels[part] else { continue }
+            let charging = isCharging(part)
+
+            if level <= threshold, !charging {
+                if lowNotified.insert(part).inserted {
+                    post(title: "\(part.rawValue)电量低", body: "\(part.rawValue)只剩 \(level)%，请尽快充电。", id: "low-\(part.rawValue)")
+                    log("低电量提醒：\(part.rawValue) \(level)%")
+                }
+            } else if level > threshold + 5 || charging {
+                lowNotified.remove(part)
+            }
+
+            if charging, level >= 100 {
+                if fullNotified.insert(part).inserted {
+                    post(title: "\(part.rawValue)已充满", body: "\(part.rawValue)电量 100%。", id: "full-\(part.rawValue)")
+                    log("充满提醒：\(part.rawValue)")
+                }
+            } else if level < 95 {
+                fullNotified.remove(part)
+            }
+        }
+    }
+
+    private func post(title: String, body: String, id: String) {
+        let content = UNMutableNotificationContent()
+        content.title = title
+        content.body = body
+        content.sound = .default
+        let request = UNNotificationRequest(identifier: id, content: content, trigger: nil)
+        UNUserNotificationCenter.current().add(request)
+    }
+}

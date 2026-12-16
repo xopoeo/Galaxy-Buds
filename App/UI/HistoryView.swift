@@ -1,0 +1,102 @@
+import Charts
+import SwiftUI
+
+struct HistoryView: View {
+    @ObservedObject var bluetooth: BluetoothMonitor
+    @State private var range = HistoryRange.day
+    @State private var confirmingClear = false
+
+    enum HistoryRange: String, CaseIterable, Identifiable {
+        case day = "24 小时"
+        case week = "7 天"
+        var id: Self { self }
+        var seconds: TimeInterval { self == .day ? 24 * 3600 : 7 * 24 * 3600 }
+    }
+
+    private struct Point: Identifiable {
+        let part: BatteryPart
+        let date: Date
+        let level: Int
+        var id: String { "\(part.rawValue)-\(date.timeIntervalSince1970)" }
+    }
+
+    private var points: [Point] {
+        let since = Date().addingTimeInterval(-range.seconds)
+        return BatteryPart.allCases.flatMap { part in
+            bluetooth.history.points(part, since: since).map { Point(part: part, date: $0.date, level: $0.level) }
+        }
+    }
+
+    var body: some View {
+        NavigationStack {
+            ScrollView {
+                VStack(spacing: 16) {
+                    remainingCard
+                    chartCard
+                    Button("清除历史记录", role: .destructive) { confirmingClear = true }
+                        .font(.footnote)
+                        .disabled(bluetooth.history.samples.isEmpty)
+                }
+                .padding(.horizontal, 18).padding(.bottom, 28)
+                .frame(maxWidth: 580).frame(maxWidth: .infinity)
+            }
+            .screen()
+            .navigationTitle("电量历史")
+            .confirmationDialog("清除全部电量历史？", isPresented: $confirmingClear, titleVisibility: .visible) {
+                Button("清除", role: .destructive) { bluetooth.clearHistory() }
+            }
+        }
+    }
+
+    private var remainingCard: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            Text("预计续航").font(.headline)
+            ForEach([BatteryPart.left, .right], id: \.self) { part in
+                HStack {
+                    Text(part.rawValue).foregroundStyle(.secondary)
+                    Spacer()
+                    Text(remainingText(part)).font(.body.weight(.semibold))
+                }
+            }
+            Text("根据最近一段持续放电的速度估算，需要耳机连续使用约 20 分钟以上才有结果。")
+                .font(.caption).foregroundStyle(.secondary)
+        }.card()
+    }
+
+    private func remainingText(_ part: BatteryPart) -> String {
+        if bluetooth.isCharging(part) { return "充电中" }
+        guard let seconds = bluetooth.history.estimatedRemaining(part, now: Date()) else { return "数据不足" }
+        let minutes = Int(seconds / 60)
+        return minutes >= 60 ? "约 \(minutes / 60) 小时 \(minutes % 60) 分钟" : "约 \(max(minutes, 1)) 分钟"
+    }
+
+    private var chartCard: some View {
+        VStack(alignment: .leading, spacing: 14) {
+            Picker("范围", selection: $range) {
+                ForEach(HistoryRange.allCases) { Text($0.rawValue).tag($0) }
+            }
+            .pickerStyle(.segmented)
+
+            if points.isEmpty {
+                Text("还没有记录。打开应用并收到耳机电量后，这里会开始积累曲线。")
+                    .font(.footnote).foregroundStyle(.secondary)
+                    .frame(maxWidth: .infinity, minHeight: 160)
+            } else {
+                Chart(points) { point in
+                    LineMark(x: .value("时间", point.date), y: .value("电量", point.level))
+                        .foregroundStyle(by: .value("部分", point.part.rawValue))
+                        .interpolationMethod(.monotone)
+                }
+                .chartYScale(domain: 0...100)
+                .chartXScale(domain: Date().addingTimeInterval(-range.seconds)...Date())
+                .chartForegroundStyleScale([
+                    BatteryPart.left.rawValue: Theme.accent,
+                    BatteryPart.right.rawValue: Theme.accent2,
+                    BatteryPart.chargingCase.rawValue: Theme.good
+                ])
+                .chartLegend(position: .bottom)
+                .frame(height: 220)
+            }
+        }.card()
+    }
+}

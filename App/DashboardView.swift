@@ -10,10 +10,14 @@ struct DashboardView: View {
         TabView {
             HomeView(bluetooth: bluetooth)
                 .tabItem { Label("耳机", systemImage: "earbuds") }
-            SoundView(bluetooth: bluetooth)
-                .tabItem { Label("声音", systemImage: "slider.horizontal.3") }
-            FeaturesView(bluetooth: bluetooth)
-                .tabItem { Label("功能", systemImage: "square.grid.2x2") }
+            HistoryView(bluetooth: bluetooth)
+                .tabItem { Label("历史", systemImage: "chart.xyaxis.line") }
+            if bluetooth.showControls {
+                SoundView(bluetooth: bluetooth)
+                    .tabItem { Label("声音", systemImage: "slider.horizontal.3") }
+                FeaturesView(bluetooth: bluetooth)
+                    .tabItem { Label("功能", systemImage: "square.grid.2x2") }
+            }
             MoreView(bluetooth: bluetooth)
                 .tabItem { Label("更多", systemImage: "ellipsis.circle") }
         }

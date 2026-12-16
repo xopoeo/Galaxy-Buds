@@ -92,6 +92,37 @@ final class BluetoothMonitor: NSObject, ObservableObject {
         }
     }
     private let liveActivity = LiveActivityController()
+
+    // 电量历史和提醒
+    @Published private(set) var history = BatteryHistoryStore.load()
+    private let alerts = BatteryAlerts()
+    @Published private(set) var alertsDenied = false
+    @Published var alertsEnabled = UserDefaults.standard.bool(forKey: "alertsEnabled") {
+        didSet {
+            UserDefaults.standard.set(alertsEnabled, forKey: "alertsEnabled")
+            guard alertsEnabled != oldValue else { return }
+            if alertsEnabled {
+                alertsDenied = false
+                alerts.requestAuthorization { [weak self] granted in
+                    guard let self, !granted else { return }
+                    self.alertsDenied = true
+                    self.alertsEnabled = false
+                }
+            } else {
+                alerts.reset()
+            }
+        }
+    }
+    @Published var alertThreshold = UserDefaults.standard.object(forKey: "alertThreshold") as? Int ?? 20 {
+        didSet {
+            UserDefaults.standard.set(alertThreshold, forKey: "alertThreshold")
+            alerts.reset()
+        }
+    }
+    /// 显示“声音”和“功能”页。第一代 FE 在 iOS 上没有可用的控制通道，默认隐藏。
+    @Published var showControls = UserDefaults.standard.bool(forKey: "showControls") {
+        didSet { UserDefaults.standard.set(showControls, forKey: "showControls") }
+    }
     @Published private var control: CBCharacteristic?
     private var pendingUpdate: ((inout ControlSettings) -> Void)?
     private var probeStats = ProbeStats()
@@ -687,7 +718,11 @@ final class BluetoothMonitor: NSObject, ObservableObject {
             }
         }
         if !current.isEmpty, levels != current { levels = current }
-        if !current.isEmpty { syncLiveActivity() }
+        if !current.isEmpty {
+            syncLiveActivity()
+            recordHistory(current)
+            evaluateAlerts()
+        }
         if !sources.isEmpty, batterySource != sources { batterySource = sources }
     }
 
@@ -721,6 +756,29 @@ final class BluetoothMonitor: NSObject, ObservableObject {
         events.append(entry)
         if events.count > 750 { events.removeFirst(events.count - 750) }
         if let line = DiagnosticEvent.line(entry) { DiagnosticLogFile.shared.append(line) }
+    }
+
+    private func recordHistory(_ current: [BatteryPart: Int]) {
+        var next = history
+        let sample = BatterySample(date: Date(), left: current[.left], right: current[.right], box: current[.chargingCase])
+        guard next.add(sample) else { return }
+        history = next
+        BatteryHistoryStore.save(next)
+    }
+
+    private func evaluateAlerts() {
+        guard alertsEnabled else { return }
+        alerts.evaluate(levels: levels, isCharging: { [unowned self] in self.isCharging($0) },
+                        threshold: alertThreshold) { [weak self] message in
+            self?.log("电量提醒", nil, ["信息": message])
+        }
+    }
+
+    func clearHistory() {
+        var next = history
+        next.clear()
+        history = next
+        BatteryHistoryStore.save(next)
     }
 
     var liveActivityAllowed: Bool { liveActivity.available }

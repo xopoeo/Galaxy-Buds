@@ -97,6 +97,34 @@ precondition(tracker.update(level: 49, flagged: false, now: t0 + 1300) && tracke
 tracker.reset()
 precondition(tracker.state == .unknown)
 
+// 电量历史与续航估算。
+var history = BatteryHistory()
+let h0 = Date(timeIntervalSince1970: 2_000_000)
+precondition(history.add(BatterySample(date: h0, left: 80, right: 82, box: 60)))
+precondition(history.add(BatterySample(date: h0 + 300, left: 80, right: 82, box: 60)) == false)
+precondition(history.add(BatterySample(date: h0 + 900, left: 80, right: 82, box: 60)))
+precondition(history.add(BatterySample(date: h0 + 1800, left: 78, right: 80, box: 60)))
+precondition(history.add(BatterySample(date: h0 + 3600, left: 76, right: 78, box: 60)))
+precondition(history.samples.count == 4)
+precondition(history.add(BatterySample(date: h0 + 3610, left: 75, right: 78, box: 60)))
+precondition(history.samples.count == 4 && history.samples.last?.left == 75)
+precondition(history.add(BatterySample(date: h0 + 3700, left: nil, right: nil, box: nil)) == false)
+// 80 -> 75 用了 3610 秒，剩余 75% 大约还能用 15 小时。
+let remaining = history.estimatedRemaining(.left, now: h0 + 3700)!
+precondition(remaining > 14 * 3600 && remaining < 16 * 3600)
+precondition(history.estimatedRemaining(.chargingCase, now: h0 + 3700) == nil)
+precondition(history.estimatedRemaining(.left, now: h0 + 3600 + 4000) == nil)
+var charged = BatteryHistory()
+charged.add(BatterySample(date: h0, left: 40, right: nil, box: nil))
+charged.add(BatterySample(date: h0 + 1800, left: 60, right: nil, box: nil))
+precondition(charged.estimatedRemaining(.left, now: h0 + 1800) == nil)
+precondition(history.points(.left, since: h0 + 1000).count == 2)
+let encoded = try! JSONEncoder().encode(history)
+precondition(try! JSONDecoder().decode(BatteryHistory.self, from: encoded) == history)
+var old = history
+old.add(BatterySample(date: h0 + BatteryHistory.retention + 10_000, left: 50, right: nil, box: nil))
+precondition(old.samples.count == 1)
+
 // Advertising-only frame: still recognised as Buds, but no battery block.
 let advertisingOnly = Data(frame.prefix(26))
 precondition(AdvertisementDecoder.isBudsFrame(advertisingOnly))

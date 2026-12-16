@@ -26,8 +26,10 @@ struct HomeView: View {
                 VStack(spacing: 16) {
                     header
                     hero
-                    noiseCard
-                    ControlStatusCard(bluetooth: bluetooth)
+                    if bluetooth.showControls {
+                        noiseCard
+                        ControlStatusCard(bluetooth: bluetooth)
+                    }
                     footer
                 }
                 .padding(.horizontal, 18).padding(.top, 8).padding(.bottom, 28)
@@ -64,6 +66,16 @@ struct HomeView: View {
 
     // MARK: 电量
 
+    /// 两只耳机中较短的预计续航。任意一只在充电或数据不足时不显示。
+    private var remainingText: String? {
+        guard !bluetooth.isCharging(.left), !bluetooth.isCharging(.right) else { return nil }
+        let estimates = [BatteryPart.left, .right].compactMap { bluetooth.history.estimatedRemaining($0, now: Date()) }
+        guard let seconds = estimates.min() else { return nil }
+        let minutes = Int(seconds / 60)
+        let text = minutes >= 60 ? "\(minutes / 60) 小时 \(minutes % 60) 分钟" : "\(max(minutes, 1)) 分钟"
+        return "预计还能使用约 \(text)"
+    }
+
     private var hero: some View {
         VStack(spacing: 20) {
             ZStack {
@@ -74,6 +86,10 @@ struct HomeView: View {
                     .accessibilityHidden(true)
             }
             let layout = textSize.isAccessibilitySize ? AnyLayout(VStackLayout(spacing: 16)) : AnyLayout(HStackLayout(spacing: 10))
+            if let remaining = remainingText {
+                Label(remaining, systemImage: "clock")
+                    .font(.footnote.weight(.medium)).foregroundStyle(.secondary)
+            }
             layout {
                 BatteryRing(title: "左耳", symbol: "earbuds", value: bluetooth.levels[.left],
                             source: bluetooth.batterySource[.left], charging: bluetooth.isCharging(.left))
