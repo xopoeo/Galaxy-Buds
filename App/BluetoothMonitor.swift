@@ -482,7 +482,8 @@ final class BluetoothMonitor: NSObject, ObservableObject {
         foreground = true
         updateAudioRoute()
         scheduleRefresh()
-        if state == .poweredOn, lastReading == nil, !listening { refresh() }
+        // 每次回到前台都立即读一次电量。
+        if state == .poweredOn, !scanning { refresh() }
     }
 
     func pause() {
