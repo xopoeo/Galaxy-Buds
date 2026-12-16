@@ -140,7 +140,7 @@ struct HomeView: View {
     private var footer: some View {
         VStack(alignment: .leading, spacing: 8) {
             if let date = bluetooth.lastReading {
-                Text("电量读取于 \(date.formatted(.dateTime.hour().minute()))")
+                Text("电量读取于 \(date.formatted(.dateTime.hour().minute().second()))")
             }
             Text(bluetooth.status)
             if bluetooth.state == .unauthorized {
