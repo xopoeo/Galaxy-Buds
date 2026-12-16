@@ -6,7 +6,7 @@ on:
   workflow_dispatch:
 
 permissions:
-  contents: read
+  contents: write
 
 jobs:
   build:
@@ -77,3 +77,16 @@ jobs:
             build/package/Signing.entitlements
           if-no-files-found: error
           retention-days: 30
+
+      - name: 发布到 Releases（固定下载链接）
+        if: github.ref == 'refs/heads/main'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          cd build/package
+          gh release delete latest --cleanup-tag --yes --repo "$GITHUB_REPOSITORY" || true
+          gh release create latest GalaxyBuds-resign.ipa \
+            --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" \
+            --title "最新构建 #$GITHUB_RUN_NUMBER" \
+            --notes "提交 $GITHUB_SHA 的待重签 IPA。需要用自己的证书重签后安装。"
+          echo "下载链接：https://github.com/$GITHUB_REPOSITORY/releases/latest/download/GalaxyBuds-resign.ipa" >> "$GITHUB_STEP_SUMMARY"
