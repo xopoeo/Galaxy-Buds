@@ -12,6 +12,8 @@ struct DashboardView: View {
                 .tabItem { Label("耳机", systemImage: "earbuds") }
             HistoryView(bluetooth: bluetooth)
                 .tabItem { Label("历史", systemImage: "chart.xyaxis.line") }
+            FinderView(bluetooth: bluetooth, finder: bluetooth.finder)
+                .tabItem { Label("查找", systemImage: "location.magnifyingglass") }
             if bluetooth.showControls {
                 SoundView(bluetooth: bluetooth)
                     .tabItem { Label("声音", systemImage: "slider.horizontal.3") }

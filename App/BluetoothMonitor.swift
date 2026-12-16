@@ -92,6 +92,8 @@ final class BluetoothMonitor: NSObject, ObservableObject {
         }
     }
     private let liveActivity = LiveActivityController()
+    /// 查找耳机和最后出现的位置。单独的对象，避免每条广播刷新其他页面。
+    let finder = FinderModel()
 
     // 电量历史和提醒
     @Published private(set) var history = BatteryHistoryStore.load()
@@ -488,6 +490,7 @@ final class BluetoothMonitor: NSObject, ObservableObject {
 
     func pause() {
         foreground = false
+        finder.setFinding(false)
         scheduledRefresh?.cancel()
         stopScan()
     }
@@ -539,7 +542,22 @@ final class BluetoothMonitor: NSObject, ObservableObject {
         DispatchQueue.main.asyncAfter(deadline: .now() + 10, execute: deadline)
     }
 
-    private func beginScan() {
+    /// 开始持续扫描，用于查找耳机。离开页面或应用进入后台时停止。
+    func startFinding() {
+        guard state == .poweredOn else { return }
+        finder.setFinding(true)
+        log("开始查找耳机", selectedID)
+        beginScan(continuous: true)
+    }
+
+    func stopFinding() {
+        guard finder.finding else { return }
+        finder.setFinding(false)
+        stopScan()
+        log("停止查找耳机", selectedID)
+    }
+
+    private func beginScan(continuous: Bool = false) {
         stopScan()
         advertisements.removeAll()
         devices.removeAll { $0.id != active?.identifier && $0.id != selectedID }
@@ -568,7 +586,10 @@ final class BluetoothMonitor: NSObject, ObservableObject {
             }
         }
         scanDeadline = deadline
-        DispatchQueue.main.asyncAfter(deadline: .now() + 12, execute: deadline)
+        // 查找耳机时持续扫描，不设 12 秒超时。
+        if !continuous && !finder.finding {
+            DispatchQueue.main.asyncAfter(deadline: .now() + 12, execute: deadline)
+        }
     }
 
     private func stopScan() {
@@ -934,6 +955,7 @@ extension BluetoothMonitor: CBCentralManagerDelegate {
             vendorPeers = vendorPeers.filter { Date().timeIntervalSince($0.value.seen) < 30 }
             vendorPeers[peripheral.identifier] = (peripheral, Date())
         }
+        if candidate.target { finder.sighting(rssi: rssi) }
         if candidate.target || candidate.samsung {
             probeStats.samsungAdvertisements += 1
             if candidate.connectable { probeStats.connectableSamsung += 1 }
