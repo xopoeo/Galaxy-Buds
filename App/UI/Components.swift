@@ -36,28 +36,28 @@ struct BatteryRing: View {
     var charging = false
 
     var body: some View {
-        VStack(spacing: 10) {
+        VStack(spacing: 6) {
             ZStack {
-                Circle().stroke(Color.white.opacity(0.10), lineWidth: 8)
+                Circle().stroke(Color.white.opacity(0.10), lineWidth: 6)
                 if let value {
                     Circle()
                         .trim(from: 0, to: max(0.02, CGFloat(value) / 100))
-                        .stroke(Theme.batteryColor(value).gradient, style: StrokeStyle(lineWidth: 8, lineCap: .round))
+                        .stroke(Theme.batteryColor(value).gradient, style: StrokeStyle(lineWidth: 6, lineCap: .round))
                         .rotationEffect(.degrees(-90))
                         .animation(.smooth, value: value)
                 }
                 VStack(spacing: 2) {
-                    Image(systemName: charging ? "bolt.fill" : symbol).font(.footnote)
+                    Image(systemName: charging ? "bolt.fill" : symbol).font(.caption2)
                         .foregroundStyle(charging ? Theme.accent2 : .secondary)
                     Text(value.map { "\($0)%" } ?? "--")
-                        .font(.title3.bold()).monospacedDigit()
+                        .font(.subheadline.bold()).monospacedDigit()
                         .contentTransition(.numericText())
                 }
             }
             .aspectRatio(1, contentMode: .fit)
-            .frame(maxWidth: 124)
+            .frame(maxWidth: 82)
             VStack(spacing: 2) {
-                Text(title).font(.subheadline.weight(.medium))
+                Text(title).font(.footnote.weight(.medium))
                 Text(value == nil ? "未连接" : (charging ? "充电中" : (source ?? " ")))
                     .font(.caption2).foregroundStyle(charging ? Theme.accent2 : .secondary)
             }

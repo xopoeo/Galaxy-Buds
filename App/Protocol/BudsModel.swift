@@ -68,6 +68,13 @@ struct BudsModel: Equatable, Identifiable {
 
     func has(_ f: Feature) -> Bool { features.contains(f) }
 
+    /// 耳机外形：豆形（无柄）或带柄。用于界面上画对应的耳机图标。
+    enum Style: Equatable { case bean, stem }
+
+    var style: Style {
+        ["buds3", "buds3pro", "buds3fe", "buds4", "buds4pro"].contains(id) ? .stem : .bean
+    }
+
     /// 长按耳机时可以轮流切换的噪声模式组合：该型号支持的模式两两组合。
     /// 不支持长按设置的型号返回空。
     var touchHoldNoiseModePairs: [Set<NoiseMode>] {

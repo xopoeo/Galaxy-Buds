@@ -1,95 +1,145 @@
 import SwiftUI
 
+/// 设置页：按用途分成几组卡片，和其他页面保持同一套样式。
 struct MoreView: View {
     @ObservedObject var bluetooth: BluetoothMonitor
 
+    private let thresholds = [10, 15, 20, 30]
+    private let intervals: [(title: String, seconds: Int)] = [
+        ("手动", 0), ("1 分", 60), ("5 分", 300), ("15 分", 900), ("30 分", 1800)
+    ]
+
     var body: some View {
         NavigationStack {
-            List {
-                Section {
-                    Picker(selection: $bluetooth.refreshInterval) {
-                        Text("手动刷新").tag(0)
-                        Text("1 分钟").tag(60)
-                        Text("5 分钟").tag(300)
-                        Text("15 分钟").tag(900)
-                        Text("30 分钟").tag(1800)
-                    } label: {
-                        Label("自动刷新电量", systemImage: "arrow.triangle.2.circlepath")
-                    }
-                } footer: {
-                    Text("仅在应用打开时自动刷新。每次扫描最多 12 秒，首页保留最近一次读数。")
+            ScrollView {
+                VStack(spacing: 20) {
+                    deviceCard
+                    group("提醒") { alertRows }
+                    group("显示") { displayRows }
+                    group("刷新") { refreshRows }
+                    group("工具") { toolRows }
+                    group("高级") { advancedRows }
+                    Text("版本 \(DeviceInfo.appVersion)")
+                        .font(.footnote).foregroundStyle(.secondary).padding(.top, 4)
                 }
-                .listRowBackground(Theme.cardFill)
-
-                Section {
-                    Toggle(isOn: $bluetooth.alertsEnabled) {
-                        Label("低电量和充满提醒", systemImage: "bell.badge")
-                    }
-                    .tint(Theme.accent)
-                    if bluetooth.alertsEnabled {
-                        Picker(selection: $bluetooth.alertThreshold) {
-                            ForEach([10, 15, 20, 30], id: \.self) { Text("\($0)%").tag($0) }
-                        } label: {
-                            Label("低电量阈值", systemImage: "battery.25")
-                        }
-                    }
-                } footer: {
-                    Text(bluetooth.alertsDenied
-                         ? "系统没有允许通知。请在 iPhone「设置」中打开本应用的通知，再重新开启。"
-                         : "只在应用运行并收到耳机电量时提醒。应用被关闭后无法监测。")
-                }
-                .listRowBackground(Theme.cardFill)
-
-                Section {
-                    LocationToggleRow(finder: bluetooth.finder)
-                } footer: {
-                    Text("收到耳机广播时，记下手机当时所在的位置，在「位置」页的地图上查看。关闭后不再定位，「位置」页也会隐藏。")
-                }
-                .listRowBackground(Theme.cardFill)
-
-                Section {
-                    Toggle(isOn: $bluetooth.showControls) {
-                        Label("显示声音和功能页", systemImage: "slider.horizontal.3")
-                    }
-                    .tint(Theme.accent)
-                } footer: {
-                    Text("不少三星耳机（例如 Buds FE）在 iPhone 上没有可用的控制通道。应用发现耳机提供可写的控制通道时，这两页会自动出现；打开这个开关可以强制显示，仅用于测试。")
-                }
-                .listRowBackground(Theme.cardFill)
-
-                Section {
-                    Toggle(isOn: $bluetooth.liveActivityEnabled) {
-                        Label("锁屏和灵动岛电量", systemImage: "platter.filled.top.iphone")
-                    }
-                    .tint(Theme.accent)
-                } footer: {
-                    Text(liveActivityFooter)
-                }
-                .listRowBackground(Theme.cardFill)
-
-                Section {
-                    NavigationLink {
-                        DiagnosticsView(bluetooth: bluetooth)
-                    } label: {
-                        Label("蓝牙诊断与日志", systemImage: "stethoscope")
-                    }
-                    NavigationLink {
-                        WidgetHelpView()
-                    } label: {
-                        Label("桌面小组件", systemImage: "square.grid.2x2")
-                    }
-                }
-                .listRowBackground(Theme.cardFill)
-
-                Section("关于") {
-                    LabeledContent("版本", value: DeviceInfo.appVersion)
-                    LabeledContent("当前耳机", value: bluetooth.model == .unknown ? "自动识别中" : bluetooth.model.name)
-                }
-                .listRowBackground(Theme.cardFill)
+                .padding(.horizontal, 18).padding(.bottom, 28)
+                .frame(maxWidth: 580).frame(maxWidth: .infinity)
             }
             .screen()
-            .navigationTitle("更多")
+            .navigationTitle("设置")
         }
+    }
+
+    // MARK: 当前耳机
+
+    private var deviceCard: some View {
+        HStack(spacing: 16) {
+            BudsArt(style: bluetooth.model.style, size: 46).accessibilityHidden(true)
+            VStack(alignment: .leading, spacing: 4) {
+                Text(bluetooth.displayName).font(.headline)
+                Text(bluetooth.model == .unknown ? "型号自动识别中，连接或收到广播后显示" : "型号已自动识别")
+                    .font(.footnote).foregroundStyle(.secondary)
+            }
+            Spacer()
+        }
+        .card()
+    }
+
+    // MARK: 分组
+
+    private func group<Content: View>(_ title: String, @ViewBuilder content: () -> Content) -> some View {
+        VStack(alignment: .leading, spacing: 8) {
+            SectionTitle(text: title)
+            VStack(alignment: .leading, spacing: 12) { content() }.card()
+        }
+    }
+
+    private var divider: some View { Divider().overlay(Color.white.opacity(0.08)) }
+
+    private var alertRows: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            ToggleRow(title: "低电量和充满提醒", subtitle: "只在应用运行并收到耳机电量时提醒", symbol: "bell.badge",
+                      isOn: $bluetooth.alertsEnabled)
+            if bluetooth.alertsEnabled {
+                ChoiceBar(title: "低电量阈值", options: thresholds.map { "\($0)%" },
+                          selection: thresholds.firstIndex(of: bluetooth.alertThreshold) ?? 2) { index in
+                    bluetooth.alertThreshold = thresholds[index]
+                }
+            }
+            if bluetooth.alertsDenied {
+                Text("系统没有允许通知。请在 iPhone「设置」中打开本应用的通知，再重新开启。")
+                    .font(.footnote).foregroundStyle(Theme.warning)
+            }
+        }
+    }
+
+    private var displayRows: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            ToggleRow(title: "锁屏和灵动岛电量", subtitle: liveActivitySubtitle, symbol: "platter.filled.top.iphone",
+                      isOn: $bluetooth.liveActivityEnabled)
+            divider
+            LocationToggleRow(finder: bluetooth.finder)
+        }
+    }
+
+    private var liveActivitySubtitle: String {
+        bluetooth.liveActivityAllowed
+            ? "只在刷新电量时更新，不会持续扫描。关闭后立即结束，更省电。"
+            : "系统没有允许实时活动，请在 iPhone「设置」中打开本应用的「实时活动」。"
+    }
+
+    private var refreshRows: some View {
+        ChoiceBar(title: "自动刷新电量", options: intervals.map(\.title),
+                  selection: intervals.firstIndex { $0.seconds == bluetooth.refreshInterval } ?? 2) { index in
+            bluetooth.refreshInterval = intervals[index].seconds
+        }
+    }
+
+    private var toolRows: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            NavigationLink {
+                DiagnosticsView(bluetooth: bluetooth)
+            } label: {
+                NavLabel(title: "蓝牙诊断与日志", subtitle: "探测控制通道，导出最近 100 条记录", symbol: "stethoscope")
+            }
+            .buttonStyle(.plain)
+            divider
+            NavigationLink {
+                WidgetHelpView()
+            } label: {
+                NavLabel(title: "桌面小组件", subtitle: "查看应用组检测结果和添加方法", symbol: "square.grid.2x2")
+            }
+            .buttonStyle(.plain)
+        }
+    }
+
+    private var advancedRows: some View {
+        ToggleRow(title: "强制显示声音和功能页", subtitle: "耳机提供可写的控制通道时会自动显示。很多型号在 iPhone 上没有，打开仅用于测试。",
+                  symbol: "slider.horizontal.3", isOn: $bluetooth.showControls)
+    }
+}
+
+/// 可点击进入下一页的行。
+private struct NavLabel: View {
+    let title: String
+    let subtitle: String
+    let symbol: String
+
+    var body: some View {
+        HStack(spacing: 14) {
+            Image(systemName: symbol)
+                .font(.body.weight(.semibold))
+                .foregroundStyle(Theme.accent2)
+                .frame(width: 34, height: 34)
+                .background(Color.white.opacity(0.08), in: RoundedRectangle(cornerRadius: 10, style: .continuous))
+            VStack(alignment: .leading, spacing: 2) {
+                Text(title).font(.body).foregroundStyle(.primary)
+                Text(subtitle).font(.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+            }
+            Spacer(minLength: 8)
+            Image(systemName: "chevron.right").font(.footnote.weight(.semibold)).foregroundStyle(.tertiary)
+        }
+        .contentShape(Rectangle())
     }
 }
 
@@ -98,19 +148,8 @@ private struct LocationToggleRow: View {
     @ObservedObject var finder: FinderModel
 
     var body: some View {
-        Toggle(isOn: $finder.recordLocation) {
-            Label("记录耳机位置", systemImage: "mappin.and.ellipse")
-        }
-        .tint(Theme.accent)
-    }
-}
-
-extension MoreView {
-    var liveActivityFooter: String {
-        if !bluetooth.liveActivityAllowed {
-            return "系统没有允许实时活动。请在 iPhone「设置」中打开本应用的「实时活动」。"
-        }
-        return "在锁屏和灵动岛显示电量，只在应用刷新电量时更新，不会持续扫描。关闭后会立即结束，也能省电。"
+        ToggleRow(title: "记录耳机位置", subtitle: "收到耳机广播时记下手机的位置，在「位置」页查看。关闭后该页隐藏。",
+                  symbol: "mappin.and.ellipse", isOn: $finder.recordLocation)
     }
 }
 
@@ -122,7 +161,7 @@ struct WidgetHelpView: View {
                       systemImage: Reading.defaults == nil ? "xmark.circle" : "checkmark.circle")
                 Text("桌面小组件需要主应用和小组件共用一个应用组，这要求签名用的描述文件包含「应用组」权限。应用会自动检测描述文件授权的应用组，并在下方「应用组检测」里列出每个的可用情况。")
                     .font(.footnote).foregroundStyle(.secondary)
-                Text("没有应用组权限时，请使用「更多」里的「锁屏和灵动岛电量」，它不依赖应用组。")
+                Text("没有应用组权限时，请使用「设置」里的「锁屏和灵动岛电量」，它不依赖应用组。")
                     .font(.footnote).foregroundStyle(.secondary)
                 LabeledContent("使用的应用组") {
                     Text(Reading.defaults == nil ? "无" : Reading.group)

@@ -36,8 +36,7 @@ struct HomeView: View {
     var body: some View {
         NavigationStack {
             ScrollView {
-                VStack(spacing: 16) {
-                    header
+                VStack(spacing: 14) {
                     hero
                     if bluetooth.controlsVisible {
                         noiseCard
@@ -45,20 +44,22 @@ struct HomeView: View {
                     }
                     footer
                 }
-                .padding(.horizontal, 18).padding(.top, 8).padding(.bottom, 28)
+                .padding(.horizontal, 18).padding(.top, 8).padding(.bottom, 24)
                 .frame(maxWidth: 580).frame(maxWidth: .infinity)
             }
+            // 顶部栏固定，内容在它下面滚动。
+            .safeAreaInset(edge: .top, spacing: 0) { header }
             .screen()
             .toolbar(.hidden, for: .navigationBar)
         }
     }
 
-    // MARK: 顶部
+    // MARK: 顶部（固定）
 
     private var header: some View {
-        HStack(alignment: .top) {
-            VStack(alignment: .leading, spacing: 10) {
-                Text(bluetooth.displayName).font(.largeTitle.bold()).lineLimit(1).minimumScaleFactor(0.6)
+        HStack(spacing: 12) {
+            VStack(alignment: .leading, spacing: 6) {
+                Text(bluetooth.displayName).font(.title2.bold()).lineLimit(1).minimumScaleFactor(0.6)
                 StatusPill(
                     text: bluetooth.state == .poweredOn ? bluetooth.connectionSummary : bluetooth.radioStatus,
                     color: bluetooth.levels.isEmpty ? .secondary : Theme.good,
@@ -67,14 +68,17 @@ struct HomeView: View {
             }
             Spacer()
             Button(action: bluetooth.refresh) {
-                Image(systemName: "arrow.clockwise").font(.headline).frame(width: 44, height: 44)
-                    .background(Color.white.opacity(0.10), in: Circle())
+                Image(systemName: "arrow.clockwise").font(.headline).frame(width: 42, height: 42)
+                    .background(Color.white.opacity(0.12), in: Circle())
             }
             .buttonStyle(.plain)
             .disabled(bluetooth.state != .poweredOn || bluetooth.reading || bluetooth.link == .closing)
             .accessibilityLabel("刷新电量")
         }
-        .padding(.top, 12)
+        .padding(.horizontal, 18).padding(.vertical, 10)
+        .frame(maxWidth: .infinity)
+        .background(.bar)
+        .overlay(alignment: .bottom) { Divider().overlay(Color.white.opacity(0.06)) }
     }
 
     // MARK: 电量
@@ -90,18 +94,12 @@ struct HomeView: View {
     }
 
     private var hero: some View {
-        VStack(spacing: 24) {
-            ZStack {
-                Circle().fill(Theme.accent.opacity(0.35)).frame(width: 180, height: 180).blur(radius: 50)
-                // 用系统图标代替产品图，所有型号通用。
-                Image(systemName: bluetooth.model.symbol)
-                    .font(.system(size: 84, weight: .light))
-                    .foregroundStyle(Theme.gradient)
-                    .frame(height: 120)
-                    .accessibilityHidden(true)
-            }
-            // 左右耳机并排，间距拉开；充电盒单独放在下面一行。
-            let earbuds = textSize.isAccessibilitySize ? AnyLayout(VStackLayout(spacing: 20)) : AnyLayout(HStackLayout(alignment: .top, spacing: 36))
+        VStack(spacing: 14) {
+            // 按型号外形画的耳机插图。
+            BudsArt(style: bluetooth.model.style, size: 62)
+                .accessibilityHidden(true)
+            // 左右耳机并排，充电盒单独放在下面一行。
+            let earbuds = textSize.isAccessibilitySize ? AnyLayout(VStackLayout(spacing: 16)) : AnyLayout(HStackLayout(alignment: .top, spacing: 30))
             earbuds {
                 BatteryRing(title: "左耳", symbol: "earbuds", value: bluetooth.levels[.left],
                             source: bluetooth.batterySource[.left], charging: bluetooth.isCharging(.left))

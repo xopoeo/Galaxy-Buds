@@ -39,7 +39,7 @@ struct DashboardView: View {
                     .tag(Tab.features)
             }
             MoreView(bluetooth: bluetooth)
-                .tabItem { Label("更多", systemImage: "ellipsis.circle") }
+                .tabItem { Label("设置", systemImage: "gearshape") }
                 .tag(Tab.more)
         }
         .tint(Theme.accent)

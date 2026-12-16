@@ -261,6 +261,14 @@ precondition(BudsCommand.inEarCalls(true).payload == Data([0]))
 precondition(BudsCommand.seamless(false).payload == Data([1]))
 precondition(BudsCommand.touchHoldNoiseModes([.anc, .ambient]).payload == Data([0x09, 0x09]))
 precondition(BudsCommand.equalizerPresets.count == 6)
+// 外形分类：Buds3 起是带柄设计，其余是豆形。
+precondition(BudsModel.detect(modelNumber: "SM-R630").style == .stem)
+precondition(BudsModel.detect(modelNumber: "SM-R640").style == .stem)
+precondition(BudsModel.detect(modelNumber: "SM-R400").style == .bean)
+precondition(BudsModel.detect(modelNumber: "SM-R510").style == .bean)
+precondition(BudsModel.unknown.style == .bean)
+precondition(Set(BudsModel.all.map(\.id)).count == BudsModel.all.count)
+
 // 长按切换组合按型号生成。
 let fePairs = BudsModel.detect(modelNumber: "SM-R400").touchHoldNoiseModePairs
 precondition(fePairs == [[.anc, .ambient], [.anc, .off], [.ambient, .off]])
