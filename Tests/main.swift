@@ -282,3 +282,81 @@ precondition(BudsModel.detect(modelNumber: nil, name: "Galaxy Buds2 (1A2B)").id 
 precondition(BudsModel.detect(colorID: 340).id == "buds3pro")
 precondition(BudsModel.detect(colorID: 1) == .unknown)
 print("广播、GATT 电量和声音控制帧测试通过")
+
+// Synthetic FE frames: the stable change is bit 2 of byte 26. A varying
+// counter and battery changes must not appear in the result.
+do {
+    let start = Date(timeIntervalSince1970: 1000)
+    var trial = ModeTrial(started: start, os: "test", build: "test", model: "budsfe")
+    for i in 0..<4 {
+        let date = start.addingTimeInterval(Double(30 * i))
+        trial.mark(i % 2 == 0 ? "anc" : "ambient", at: date)
+        for j in 0..<6 {
+            var bytes = feFrame
+            if i % 2 == 1 { bytes[26] ^= 4; bytes[33] = 42 }
+            if j == 0 { bytes[26] ^= 1 }
+            bytes[20] = UInt8(j)
+            trial.sample(bytes, battery: AdvertisementDecoder.decode(bytes), rssi: -60, connectable: false,
+                         background: false, at: date.addingTimeInterval(Double(j)))
+        }
+        if i < 3 { precondition(trial.candidates.isEmpty) }
+    }
+    precondition(trial.frames == 24)
+    precondition(trial.candidates == ["39B [26] 0x04"])
+    let saved = try JSONEncoder().encode(trial)
+    let restored = try JSONDecoder().decode(ModeTrial.self, from: saved)
+    precondition(restored.candidates == trial.candidates)
+    precondition(!String(decoding: saved, as: UTF8.self).contains("baselines"))
+    precondition(restored.entries.compactMap(\.delta).allSatisfy { $0[27..<36].allSatisfy { $0 == 0 } })
+    trial.mark("off")
+    precondition(trial.candidates.isEmpty)
+}
+print("ANC comparison passed")
+
+do {
+    let sample = BatterySample(date: Date(timeIntervalSince1970: 0), left: 0, right: nil, box: 100)
+    let table = String(decoding: BatteryHistory.csv([sample]), as: UTF8.self)
+    precondition(table.hasSuffix("1970-01-01T00:00:00Z,0,,100\r\n"))
+    precondition(table.hasPrefix("\u{FEFF}时间(UTC)"))
+}
+
+do {
+    var gate = FullChargeGate()
+    precondition(!gate.reachedFull(.left, level: 100, charging: false))
+    precondition(!gate.reachedFull(.left, level: 97, charging: false))
+    precondition(gate.reachedFull(.left, level: 100, charging: true))
+    precondition(!gate.reachedFull(.left, level: 100, charging: true))
+    precondition(gate.reachedFull(.right, level: 100, charging: true))
+    precondition(gate.reachedFull(.chargingCase, level: 100, charging: true))
+    precondition(!gate.reachedFull(.left, level: 99, charging: false))
+    precondition(!gate.reachedFull(.left, level: 100, charging: true))
+    precondition(!gate.reachedFull(.left, level: 94, charging: false))
+    precondition(gate.reachedFull(.left, level: 100, charging: false))
+}
+do {
+    var calendar = Calendar(identifier: .gregorian)
+    calendar.timeZone = TimeZone(secondsFromGMT: 0)!
+    let start = Date(timeIntervalSince1970: 0)
+    var history = BatteryHistory()
+    func record(_ minute: Int, _ left: Int?, _ right: Int?) {
+        history.add(BatterySample(date: start.addingTimeInterval(Double(minute * 60)),
+                                  left: left, right: right, box: 90))
+    }
+    record(0, 100, 96)
+    record(10, 98, nil)
+    record(20, 96, 90)
+    record(30, 99, 88)
+    record(40, 97, 86)
+    record(60, 96, 84)
+    record(100, 50, 42)
+    record(1430, 40, 40)
+    record(1440, 30, 30)
+    record(1450, 25, 29)
+    let days = history.dischargeDays(now: start.addingTimeInterval(87000), calendar: calendar)
+    precondition(days.count == 2)
+    precondition(days[0].part == .left && days[0].seconds == 3000 && days[0].drop == 7)
+    precondition(abs(days[0].rate - 8.4) < 0.001)
+    precondition(days[1].part == .right && days[1].seconds == 2400 && days[1].rate == 9)
+    precondition(history.dischargeDays(now: start.addingTimeInterval(16 * 86400), calendar: calendar).isEmpty)
+}
+print("Full charge and discharge tests passed")

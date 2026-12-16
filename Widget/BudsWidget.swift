@@ -19,8 +19,11 @@ struct Provider: TimelineProvider {
 }
 
 enum WidgetPalette {
-    static let accent = Color(red: 0.45, green: 0.52, blue: 1.0)
-    static let accent2 = Color(red: 0.25, green: 0.82, blue: 0.95)
+    private static var palette: BudsPalette {
+        BudsPalette(rawValue: Reading.defaults?.string(forKey: "appearancePalette") ?? "") ?? .ice
+    }
+    static var accent: Color { palette.colors.0 }
+    static var accent2: Color { palette.colors.1 }
 
     static func battery(_ value: Int?) -> Color {
         guard let value else { return .gray }
@@ -41,9 +44,9 @@ struct MiniRing: View {
         VStack(spacing: 5) {
             ZStack {
                 Circle().stroke(Color.white.opacity(0.14), lineWidth: line)
-                if let value {
-                    Circle().trim(from: 0, to: max(0.02, CGFloat(value) / 100))
-                        .stroke(WidgetPalette.battery(value), style: StrokeStyle(lineWidth: line, lineCap: .round))
+                if let value, value > 0 {
+                    Circle().trim(from: 0, to: CGFloat(value) / 100)
+                        .stroke(value < 15 || title == "充电盒" ? WidgetPalette.battery(value) : (title == "左耳" ? WidgetPalette.accent : WidgetPalette.accent2), style: StrokeStyle(lineWidth: line, lineCap: .round))
                         .rotationEffect(.degrees(-90))
                 }
                 Text(value.map { "\($0)" } ?? "--")

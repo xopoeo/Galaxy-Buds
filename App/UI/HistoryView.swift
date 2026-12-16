@@ -1,16 +1,38 @@
 import Charts
 import SwiftUI
+import UniformTypeIdentifiers
+
+private struct BatteryCSV: FileDocument {
+    static var readableContentTypes: [UTType] { [.commaSeparatedText] }
+    let data: Data
+
+    init(_ samples: [BatterySample]) { data = BatteryHistory.csv(samples) }
+
+    init(configuration: ReadConfiguration) throws {
+        guard let bytes = configuration.file.regularFileContents else { throw CocoaError(.fileReadCorruptFile) }
+        data = bytes
+    }
+
+    func fileWrapper(configuration: WriteConfiguration) throws -> FileWrapper {
+        FileWrapper(regularFileWithContents: data)
+    }
+}
 
 struct HistoryView: View {
     @ObservedObject var bluetooth: BluetoothMonitor
-    @State private var range = HistoryRange.day
+    @State private var discharge: [DischargeDay] = []
+    @State private var range = HistoryRange.sixHours
     @State private var confirmingClear = false
+    @State private var selectedDate: Date?
+    @State private var csv: BatteryCSV?
+    @State private var exporting = false
+    @State private var failed = false
+    @Environment(\.dynamicTypeSize) private var textSize
 
-    enum HistoryRange: String, CaseIterable, Identifiable {
-        case day = "24 小时"
-        case week = "7 天"
+    enum HistoryRange: Int, CaseIterable, Identifiable {
+        case hour = 1, threeHours = 3, sixHours = 6
         var id: Self { self }
-        var seconds: TimeInterval { self == .day ? 24 * 3600 : 7 * 24 * 3600 }
+        var seconds: TimeInterval { TimeInterval(rawValue * 3600) }
     }
 
     private struct Point: Identifiable {
@@ -20,10 +42,18 @@ struct HistoryView: View {
         var id: String { "\(part.rawValue)-\(date.timeIntervalSince1970)" }
     }
 
-    private var points: [Point] {
-        let since = Date().addingTimeInterval(-range.seconds)
-        return BatteryPart.allCases.flatMap { part in
-            bluetooth.history.points(part, since: since).map { Point(part: part, date: $0.date, level: $0.level) }
+    private var rows: [BatterySample] {
+        let now = Date()
+        let since = now.addingTimeInterval(-range.seconds)
+        return bluetooth.history.samples.filter { $0.date >= since && $0.date <= now }
+    }
+
+    private func points(for rows: [BatterySample]) -> [Point] {
+        BatteryPart.allCases.flatMap { part in
+            rows.compactMap { row -> Point? in
+                guard let level = row.level(part) else { return nil }
+                return Point(part: part, date: row.date, level: level)
+            }
         }
     }
 
@@ -31,9 +61,22 @@ struct HistoryView: View {
         NavigationStack {
             ScrollView {
                 VStack(spacing: 16) {
-                    PageTitle(text: "电量历史")
-                    remainingCard
+                    let titleLayout = textSize.isAccessibilitySize ? AnyLayout(VStackLayout(alignment: .leading)) : AnyLayout(HStackLayout(alignment: .firstTextBaseline))
+                    titleLayout {
+                        PageTitle(text: "电量历史")
+                        Button {
+                            csv = BatteryCSV(rows)
+                            exporting = true
+                        } label: {
+                            Label("导出 CSV", systemImage: "square.and.arrow.up")
+                                .font(.subheadline.weight(.medium)).fixedSize()
+                        }
+                        .disabled(rows.isEmpty)
+                        .accessibilityLabel("导出所选时间范围的电量表格")
+                    }
                     chartCard
+                    remainingCard
+                    DischargeView(days: discharge)
                     usageCard
                     Button("清除历史记录", role: .destructive) { confirmingClear = true }
                         .font(.footnote)
@@ -44,8 +87,19 @@ struct HistoryView: View {
             }
             .screen()
             .toolbar(.hidden, for: .navigationBar)
+            .onAppear { discharge = bluetooth.history.dischargeDays(now: Date()) }
+            .onChange(of: bluetooth.history.samples.last) { _, _ in
+                discharge = bluetooth.history.dischargeDays(now: Date())
+            }
+            .onChange(of: range) { _, _ in selectedDate = nil }
+            .fileExporter(isPresented: $exporting, document: csv, contentType: .commaSeparatedText,
+                          defaultFilename: "Galaxy-Buds-\(range.rawValue)h") { result in
+                if case .failure = result { failed = true }
+            }
+            .alert("电量表格导出失败", isPresented: $failed) { Button("好", role: .cancel) {} }
             .confirmationDialog("清除全部电量历史？", isPresented: $confirmingClear, titleVisibility: .visible) {
                 Button("清除", role: .destructive) {
+                    selectedDate = nil
                     bluetooth.clearHistory()
                     bluetooth.clearUsage()
                 }
@@ -123,23 +177,78 @@ struct HistoryView: View {
         }.card()
     }
 
+    private func snapshot(_ sample: BatterySample, selected: Bool) -> some View {
+        VStack(alignment: .leading, spacing: 10) {
+            HStack {
+                Text(sample.date.formatted(.dateTime.month().day().hour().minute()))
+                    .monospacedDigit()
+                Spacer()
+                if selected {
+                    Button("回到最新") { selectedDate = nil }.foregroundStyle(Theme.accent2)
+                } else {
+                    Text("最近采样").foregroundStyle(.secondary)
+                }
+            }.font(.caption)
+            let layout = textSize.isAccessibilitySize ? AnyLayout(VStackLayout(alignment: .leading)) : AnyLayout(HStackLayout(spacing: 8))
+            layout {
+                ForEach(BatteryPart.allCases) { part in
+                    let color = part == .left ? Theme.accent : (part == .right ? Theme.accent2 : Theme.good)
+                    VStack(alignment: .leading, spacing: 5) {
+                        Text(part.rawValue).font(.caption).foregroundStyle(color)
+                        Text(sample.level(part).map { "\($0)%" } ?? "—")
+                            .font(.system(.headline, design: .rounded, weight: .bold))
+                            .monospacedDigit().lineLimit(1).minimumScaleFactor(0.7)
+                    }
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .padding(10)
+                    .background(color.opacity(0.10), in: RoundedRectangle(cornerRadius: 13))
+                    .accessibilityElement(children: .combine)
+                }
+            }
+        }
+    }
+
     private var chartCard: some View {
-        VStack(alignment: .leading, spacing: 14) {
+        let samples = rows
+        let data = points(for: samples)
+        let nearest = selectedDate.flatMap { date in
+            samples.min { abs($0.date.timeIntervalSince(date)) < abs($1.date.timeIntervalSince(date)) }
+        }
+        return VStack(alignment: .leading, spacing: 14) {
             Picker("范围", selection: $range) {
-                ForEach(HistoryRange.allCases) { Text($0.rawValue).tag($0) }
+                ForEach(HistoryRange.allCases) { Text("\($0.rawValue) 小时").tag($0) }
             }
             .pickerStyle(.segmented)
 
-            if points.isEmpty {
-                Text("还没有记录。打开应用并收到耳机电量后，这里会开始积累曲线。")
+            if data.isEmpty {
+                Text("近 \(range.rawValue) 小时没有电量记录。开盒刷新或切换时间范围。")
                     .font(.footnote).foregroundStyle(.secondary)
                     .frame(maxWidth: .infinity, minHeight: 160)
             } else {
-                Chart(points) { point in
-                    LineMark(x: .value("时间", point.date), y: .value("电量", point.level))
-                        .foregroundStyle(by: .value("部分", point.part.rawValue))
-                        .interpolationMethod(.monotone)
+                if let sample = nearest ?? samples.last {
+                    snapshot(sample, selected: nearest != nil)
                 }
+                Chart {
+                    ForEach(data) { point in
+                        LineMark(x: .value("时间", point.date), y: .value("电量", point.level))
+                            .foregroundStyle(by: .value("部分", point.part.rawValue))
+                            .interpolationMethod(.monotone)
+                        if samples.count == 1 || point.date == nearest?.date {
+                            PointMark(x: .value("时间", point.date), y: .value("电量", point.level))
+                                .foregroundStyle(by: .value("部分", point.part.rawValue))
+                        }
+                    }
+                    if let nearest {
+                        RuleMark(x: .value("采样时间", nearest.date))
+                            .foregroundStyle(Color.secondary)
+                            .lineStyle(StrokeStyle(lineWidth: 1, dash: [4, 4]))
+                    }
+                }
+                // 保留手指松开前的最后一次选择，便于对照数值。
+                .chartXSelection(value: Binding<Date?>(
+                    get: { selectedDate },
+                    set: { if let date = $0 { selectedDate = date } }
+                ))
                 .chartYScale(domain: 0...100)
                 .chartXScale(domain: Date().addingTimeInterval(-range.seconds)...Date())
                 .chartForegroundStyleScale([
@@ -147,8 +256,10 @@ struct HistoryView: View {
                     BatteryPart.right.rawValue: Theme.accent2,
                     BatteryPart.chargingCase.rawValue: Theme.good
                 ])
-                .chartLegend(position: .bottom)
-                .frame(height: 220)
+                .chartLegend(.hidden)
+                .frame(height: 180)
+                Text("点按或拖动曲线查看最近的采样 · 共 \(samples.count) 条")
+                    .font(.caption).foregroundStyle(.secondary)
             }
         }.card()
     }

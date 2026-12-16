@@ -4,6 +4,7 @@ import SwiftUI
 struct MoreView: View {
     @ObservedObject var bluetooth: BluetoothMonitor
 
+    private let breakOptions = [30, 45, 60, 90]
     private let thresholds = [10, 15, 20, 30]
     private let intervals: [(title: String, seconds: Int)] = [
         ("手动", 0), ("1 分", 60), ("5 分", 300), ("15 分", 900), ("30 分", 1800)
@@ -15,7 +16,14 @@ struct MoreView: View {
                 VStack(spacing: 20) {
                     PageTitle(text: "设置")
                     deviceCard
+                    group("个性主题") { PalettePicker() }
                     group("提醒") { alertRows }
+                    group("Siri 与快捷指令") {
+                        Label("查询 Galaxy Buds 电量", systemImage: "waveform.circle.fill")
+                            .font(.headline).foregroundStyle(Theme.accent2)
+                        Text("对 Siri 说上面这句话，也可以在「快捷指令」里搜索「查询耳机电量」。返回上次采样的电量和时间，开盒后打开应用可刷新。")
+                            .font(.footnote).foregroundStyle(.secondary)
+                    }
                     group("显示") { displayRows }
                     group("刷新") { refreshRows }
                     group("工具") { toolRows }
@@ -66,6 +74,25 @@ struct MoreView: View {
                           selection: thresholds.firstIndex(of: bluetooth.alertThreshold) ?? 2) { index in
                     bluetooth.alertThreshold = thresholds[index]
                 }
+                Text("充满时通知").font(.subheadline).foregroundStyle(.secondary)
+                ForEach(BatteryPart.allCases) { part in
+                    Toggle(part.rawValue, isOn: Binding(
+                        get: { bluetooth.fullParts.contains(part) },
+                        set: { enabled in
+                            if enabled { bluetooth.fullParts.insert(part) }
+                            else { bluetooth.fullParts.remove(part) }
+                        }
+                    )).tint(Theme.accent)
+                }
+            }
+            divider
+            ToggleRow(title: "听歌休息提醒", subtitle: "音频输出切到耳机后开始计时，每次连接提醒一次。暂停播放仍会计时，系统挂起时可能延迟发现断开。",
+                      symbol: "cup.and.saucer.fill", isOn: $bluetooth.breakEnabled)
+            if bluetooth.breakEnabled {
+                ChoiceBar(title: "提醒间隔（分钟）", options: breakOptions.map { String($0) },
+                          selection: breakOptions.firstIndex(of: bluetooth.breakMinutes) ?? 2) { index in
+                    bluetooth.breakMinutes = breakOptions[index]
+                }
             }
             if bluetooth.alertsDenied {
                 Text("系统没有允许通知。请在 iPhone「设置」中打开本应用的通知，再重新开启。")
@@ -79,13 +106,19 @@ struct MoreView: View {
             ToggleRow(title: "锁屏和灵动岛电量", subtitle: liveActivitySubtitle, symbol: "platter.filled.top.iphone",
                       isOn: $bluetooth.liveActivityEnabled)
             divider
+            if #available(iOS 26.0, *) {
+                ToggleRow(title: "后台更新电量", subtitle: "需先读到电量并启动实时活动。锁屏后继续监听，可能增加耗电，系统可能暂停更新。",
+                          symbol: "antenna.radiowaves.left.and.right", isOn: $bluetooth.backgroundBattery)
+                    .disabled(!bluetooth.liveActivityEnabled || !bluetooth.liveActivityAllowed)
+                divider
+            }
             LocationToggleRow(finder: bluetooth.finder)
         }
     }
 
     private var liveActivitySubtitle: String {
         bluetooth.liveActivityAllowed
-            ? "只在刷新电量时更新，不会持续扫描。关闭后立即结束，更省电。"
+            ? "显示最近读数和充电状态。关闭后停止后台电量更新。"
             : "系统没有允许实时活动，请在 iPhone「设置」中打开本应用的「实时活动」。"
     }
 
@@ -101,7 +134,7 @@ struct MoreView: View {
             NavigationLink {
                 DiagnosticsView(bluetooth: bluetooth)
             } label: {
-                NavLabel(title: "蓝牙诊断与日志", subtitle: "探测控制通道，导出最近 100 条记录", symbol: "stethoscope")
+                NavLabel(title: "蓝牙诊断与日志", subtitle: "降噪广播实验、控制通道探测和日志导出", symbol: "stethoscope")
             }
             .buttonStyle(.plain)
             divider

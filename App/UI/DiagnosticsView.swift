@@ -17,6 +17,13 @@ struct DiagnosticsView: View {
 
     var body: some View {
         List {
+            Section {
+                NavigationLink {
+                    TrialView(bluetooth: bluetooth, recorder: bluetooth.recorder)
+                } label: {
+                    Label("降噪广播实验", systemImage: "waveform.badge.magnifyingglass")
+                }
+            }.listRowBackground(Theme.cardFill)
             probeSection
             exportSection
             Section {
@@ -100,7 +107,7 @@ struct DiagnosticsView: View {
         } header: {
             Text("诊断记录")
         } footer: {
-            Text("记录保存在本机，应用退出后仍会保留，最多约 2 MB。每行一条 JSON，包含时间、事件和详细字段。")
+            Text("记录保存在本机，应用退出后仍会保留，常规日志可能包含设备名称、标识和原始广播。分析降噪请优先导出实验日志。")
         }
         .listRowBackground(Theme.cardFill)
     }

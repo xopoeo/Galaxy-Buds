@@ -1,9 +1,56 @@
 import SwiftUI
+import Observation
+import WidgetKit
 
-/// 全应用统一的深色界面：深蓝黑底、蓝紫到青色的强调渐变、半透明卡片。
+@Observable final class AppearanceSettings {
+    static let shared = AppearanceSettings()
+    var palette = BudsPalette(rawValue: UserDefaults.standard.string(forKey: "appearancePalette") ?? "") ?? .ice {
+        didSet {
+            UserDefaults.standard.set(palette.rawValue, forKey: "appearancePalette")
+            Reading.defaults?.set(palette.rawValue, forKey: "appearancePalette")
+            WidgetCenter.shared.reloadAllTimelines()
+        }
+    }
+}
+
+struct PalettePicker: View {
+    @Environment(\.dynamicTypeSize) private var typeSize
+
+    var body: some View {
+        let layout = typeSize.isAccessibilitySize ? AnyLayout(VStackLayout()) : AnyLayout(HStackLayout(spacing: 10))
+        layout {
+            ForEach(BudsPalette.allCases) { palette in
+                let selected = AppearanceSettings.shared.palette == palette
+                Button {
+                    AppearanceSettings.shared.palette = palette
+                } label: {
+                    VStack(spacing: 9) {
+                        RoundedRectangle(cornerRadius: 12)
+                            .fill(LinearGradient(colors: [palette.colors.0, palette.colors.1], startPoint: .topLeading, endPoint: .bottomTrailing))
+                            .frame(height: 44)
+                            .overlay {
+                                if selected {
+                                    Image(systemName: "checkmark.circle.fill").font(.title3)
+                                        .symbolRenderingMode(.palette).foregroundStyle(.white, Color.black.opacity(0.7))
+                                }
+                            }
+                        Text(palette.rawValue).font(.subheadline.weight(.medium))
+                    }
+                    .padding(7)
+                    .background(Color.white.opacity(selected ? 0.09 : 0.02), in: RoundedRectangle(cornerRadius: 17))
+                    .overlay(RoundedRectangle(cornerRadius: 17).stroke(selected ? palette.colors.1 : Color.clear, lineWidth: 1))
+                }
+                .buttonStyle(.plain)
+                .accessibilityAddTraits(selected ? .isSelected : [])
+            }
+        }
+    }
+}
+
+/// 深色背景与用户选择的主题配色。
 enum Theme {
-    static let accent = Color(red: 0.45, green: 0.52, blue: 1.0)
-    static let accent2 = Color(red: 0.25, green: 0.82, blue: 0.95)
+    static var accent: Color { AppearanceSettings.shared.palette.colors.0 }
+    static var accent2: Color { AppearanceSettings.shared.palette.colors.1 }
     static let good = Color(red: 0.32, green: 0.88, blue: 0.62)
     static let warning = Color(red: 1.0, green: 0.68, blue: 0.28)
     static let danger = Color(red: 1.0, green: 0.38, blue: 0.40)

@@ -33,32 +33,37 @@ struct BatteryRing: View {
     let symbol: String
     let value: Int?
     var source: String?
+    var tint = Theme.accent2
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     var charging = false
 
     var body: some View {
         VStack(spacing: 6) {
             ZStack {
                 Circle().stroke(Color.white.opacity(0.10), lineWidth: 6)
-                if let value {
+                if let value, value > 0 {
+                    let color = value < 15 ? Theme.batteryColor(value) : tint
                     Circle()
-                        .trim(from: 0, to: max(0.02, CGFloat(value) / 100))
-                        .stroke(Theme.batteryColor(value).gradient, style: StrokeStyle(lineWidth: 6, lineCap: .round))
+                        .trim(from: 0, to: CGFloat(value) / 100)
+                        .stroke(AngularGradient(colors: [color.opacity(0.55), color, color], center: .center),
+                                style: StrokeStyle(lineWidth: 7, lineCap: .round))
                         .rotationEffect(.degrees(-90))
-                        .animation(.smooth, value: value)
+                        .animation(reduceMotion ? nil : .smooth, value: value)
                 }
                 VStack(spacing: 2) {
                     Image(systemName: charging ? "bolt.fill" : symbol).font(.caption2)
                         .foregroundStyle(charging ? Theme.accent2 : .secondary)
                     Text(value.map { "\($0)%" } ?? "--")
-                        .font(.subheadline.bold()).monospacedDigit()
+                        .font(.system(.title3, design: .rounded, weight: .bold)).monospacedDigit()
+                        .lineLimit(1).minimumScaleFactor(0.5).padding(.horizontal, 6)
                         .contentTransition(.numericText())
                 }
             }
             .aspectRatio(1, contentMode: .fit)
-            .frame(maxWidth: 82)
+            .frame(maxWidth: 98)
             VStack(spacing: 2) {
                 Text(title).font(.footnote.weight(.medium))
-                Text(value == nil ? "未连接" : (charging ? "充电中" : (source ?? " ")))
+                Text(value == nil ? "暂无读数" : (charging ? "充电中" : (source ?? " ")))
                     .font(.caption2).foregroundStyle(charging ? Theme.accent2 : .secondary)
             }
         }
@@ -88,7 +93,7 @@ struct CaseBatteryRow: View {
                         Text("充电中").font(.caption).foregroundStyle(Theme.accent2)
                     }
                     Spacer()
-                    Text(value.map { "\($0)%" } ?? "未连接")
+                    Text(value.map { "\($0)%" } ?? "暂无读数")
                         .font(value == nil ? .subheadline : .headline.bold())
                         .foregroundStyle(value == nil ? .secondary : .primary)
                         .monospacedDigit()
@@ -96,9 +101,9 @@ struct CaseBatteryRow: View {
                 GeometryReader { proxy in
                     ZStack(alignment: .leading) {
                         Capsule().fill(Color.white.opacity(0.10))
-                        if let value {
+                        if let value, value > 0 {
                             Capsule().fill(Theme.batteryColor(value).gradient)
-                                .frame(width: max(8, proxy.size.width * CGFloat(value) / 100))
+                                .frame(width: proxy.size.width * CGFloat(value) / 100)
                         }
                     }
                 }

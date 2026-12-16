@@ -6,6 +6,24 @@ final class LiveActivityController {
     private var lastState: BatteryActivityAttributes.ContentState?
     private var lastUpdate = Date.distantPast
 
+    var active: Bool {
+        Activity<BatteryActivityAttributes>.activities.contains {
+            $0.activityState == .active || $0.activityState == .stale
+        }
+    }
+
+    func observeEnd(_ ended: @escaping () -> Void) -> Task<Void, Never>? {
+        guard let activity = Activity<BatteryActivityAttributes>.activities.first(where: {
+            $0.activityState == .active || $0.activityState == .stale
+        }) else { return nil }
+        return Task { @MainActor in
+            for await state in activity.activityStateUpdates {
+                guard !Task.isCancelled else { return }
+                if state == .ended || state == .dismissed { ended(); return }
+            }
+        }
+    }
+
     var available: Bool { ActivityAuthorizationInfo().areActivitiesEnabled }
 
     func sync(enabled: Bool, state: BatteryActivityAttributes.ContentState, force: Bool = false,
@@ -24,7 +42,7 @@ final class LiveActivityController {
         lastState = state
         lastUpdate = now
 
-        if let existing = Activity<BatteryActivityAttributes>.activities.first {
+        if let existing = Activity<BatteryActivityAttributes>.activities.first(where: { $0.activityState == .active || $0.activityState == .stale }) {
             Task { await existing.update(content) }
             log("已更新")
             return

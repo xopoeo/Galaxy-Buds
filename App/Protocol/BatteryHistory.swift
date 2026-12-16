@@ -59,6 +59,17 @@ struct BatteryHistory: Codable, Equatable {
         }
     }
 
+    /// 只导出原始采样，缺失的电量留空，时间使用 UTC。
+    static func csv(_ rows: [BatterySample]) -> Data {
+        let format = ISO8601DateFormatter()
+        var text = "\u{FEFF}时间(UTC),左耳(%),右耳(%),充电盒(%)\r\n"
+        for row in rows {
+            let fields = [row.left, row.right, row.box].map { $0.map { String($0) } ?? "" }
+            text += ([format.string(from: row.date)] + fields).joined(separator: ",") + "\r\n"
+        }
+        return Data(text.utf8)
+    }
+
     /// 按最近一段持续下降的趋势估算剩余使用时间（秒）。
     /// 数据不足、最近没有读数或正在上升（充电）时返回 nil。
     func estimatedRemaining(_ part: BatteryPart, now: Date) -> TimeInterval? {

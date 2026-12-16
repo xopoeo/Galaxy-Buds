@@ -53,7 +53,8 @@ final class BatteryAlerts {
 
     private static let delegate = Delegate()
     private var lowNotified: Set<BatteryPart> = []
-    private var fullNotified: Set<BatteryPart> = []
+    private var fullGate = FullChargeGate()
+    private static let restID = "buds-listening-break"
 
     init() {
         UNUserNotificationCenter.current().delegate = Self.delegate
@@ -65,12 +66,30 @@ final class BatteryAlerts {
         }
     }
 
+    func resetLow() { lowNotified.removeAll() }
+
     func reset() {
-        lowNotified.removeAll()
-        fullNotified.removeAll()
+        resetLow()
+        fullGate = FullChargeGate()
+    }
+
+    func scheduleBreak(minutes: Int?, report: @escaping (String) -> Void) {
+        let center = UNUserNotificationCenter.current()
+        center.removePendingNotificationRequests(withIdentifiers: [Self.restID])
+        guard let minutes else { return }
+        let content = UNMutableNotificationContent()
+        content.title = "听歌休息提醒"
+        content.body = "耳机连接计时已满 \(minutes) 分钟，休息一下吧。"
+        content.sound = .default
+        let trigger = UNTimeIntervalNotificationTrigger(timeInterval: TimeInterval(minutes * 60), repeats: false)
+        center.add(UNNotificationRequest(identifier: Self.restID, content: content, trigger: trigger)) { error in
+            let text = error.map { "安排失败：\($0.localizedDescription)" } ?? "已安排 \(minutes) 分钟后提醒"
+            DispatchQueue.main.async { report(text) }
+        }
     }
 
     func evaluate(levels: [BatteryPart: Int], isCharging: (BatteryPart) -> Bool, threshold: Int,
+                  fullParts: Set<BatteryPart>,
                   log: (String) -> Void) {
         for part in BatteryPart.allCases {
             guard let level = levels[part] else { continue }
@@ -85,13 +104,9 @@ final class BatteryAlerts {
                 lowNotified.remove(part)
             }
 
-            if charging, level >= 100 {
-                if fullNotified.insert(part).inserted {
-                    post(title: "\(part.rawValue)已充满", body: "\(part.rawValue)电量 100%。", id: "full-\(part.rawValue)")
-                    log("充满提醒：\(part.rawValue)")
-                }
-            } else if level < 95 {
-                fullNotified.remove(part)
+            if fullGate.reachedFull(part, level: level, charging: charging), fullParts.contains(part) {
+                post(title: "\(part.rawValue)已充满", body: "\(part.rawValue)电量 100%。", id: "full-\(part.rawValue)")
+                log("充满提醒：\(part.rawValue)")
             }
         }
     }
