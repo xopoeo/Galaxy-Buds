@@ -34,7 +34,7 @@ struct MoreView: View {
 
     private var deviceCard: some View {
         HStack(spacing: 16) {
-            BudsArt(style: bluetooth.model.style, size: 46).accessibilityHidden(true)
+            BudsImage(model: bluetooth.model, height: 48).frame(width: 96).accessibilityHidden(true)
             VStack(alignment: .leading, spacing: 4) {
                 Text(bluetooth.displayName).font(.headline)
                 Text(bluetooth.model == .unknown ? "型号自动识别中，连接或收到广播后显示" : "型号已自动识别")

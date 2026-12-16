@@ -1,4 +1,24 @@
 import SwiftUI
+import UIKit
+
+/// 耳机产品图：识别出型号时显示对应的产品图，没有图片时退回到代码画的插图。
+struct BudsImage: View {
+    let model: BudsModel
+    /// 图片高度。
+    var height: CGFloat = 80
+
+    var body: some View {
+        if let name = model.imageName, UIImage(named: name) != nil {
+            Image(name)
+                .resizable().scaledToFit()
+                .frame(height: height)
+                .shadow(color: Theme.accent.opacity(0.35), radius: height * 0.2, y: height * 0.06)
+        } else {
+            BudsArt(style: model.style, size: height * 0.85)
+                .frame(height: height)
+        }
+    }
+}
 
 /// 用代码画的耳机插图，一左一右。按型号外形分豆形和带柄两类，不依赖任何图片素材。
 struct BudsArt: View {

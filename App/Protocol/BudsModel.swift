@@ -71,6 +71,9 @@ struct BudsModel: Equatable, Identifiable {
     /// 耳机外形：豆形（无柄）或带柄。用于界面上画对应的耳机图标。
     enum Style: Equatable { case bean, stem }
 
+    /// 资源目录里的产品图名称，例如 “Buds-buds3pro”。未识别型号没有图片。
+    var imageName: String? { self == .unknown ? nil : "Buds-\(id)" }
+
     var style: Style {
         ["buds3", "buds3pro", "buds3fe", "buds4", "buds4pro"].contains(id) ? .stem : .bean
     }

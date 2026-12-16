@@ -95,8 +95,8 @@ struct HomeView: View {
 
     private var hero: some View {
         VStack(spacing: 14) {
-            // 按型号外形画的耳机插图。
-            BudsArt(style: bluetooth.model.style, size: 62)
+            // 按型号显示对应的产品图。
+            BudsImage(model: bluetooth.model, height: 96)
                 .accessibilityHidden(true)
             // 左右耳机并排，充电盒单独放在下面一行。
             let earbuds = textSize.isAccessibilitySize ? AnyLayout(VStackLayout(spacing: 16)) : AnyLayout(HStackLayout(alignment: .top, spacing: 30))
