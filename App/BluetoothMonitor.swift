@@ -133,6 +133,7 @@ final class BluetoothMonitor: NSObject, ObservableObject {
     private var probeTimers: [DispatchWorkItem] = []
     private var notifying: Set<ObjectIdentifier> = []
     private var lastShared: Date?
+    private var sharedCharge: [Bool] = []
     private var foreground = true
     private var scheduledRefresh: DispatchWorkItem?
     @Published private(set) var lastReading = Reading.cached?.date
@@ -491,6 +492,9 @@ final class BluetoothMonitor: NSObject, ObservableObject {
     func pause() {
         foreground = false
         finder.setFinding(false)
+        // 回到主屏幕前，让小组件拿到最新数据。
+        // 只在本次运行已经读到过新电量时才写，避免把启动时的旧缓存标成“刚刚读取”。
+        if lastShared != nil, !levels.isEmpty { shareReading(levels, force: true) }
         scheduledRefresh?.cancel()
         stopScan()
     }
@@ -760,6 +764,22 @@ final class BluetoothMonitor: NSObject, ObservableObject {
         }
     }
 
+    /// 把读数写给小组件并请求刷新。电量或充电状态变化时立即写入，没变化时每 60 秒确认一次读取时间。
+    private func shareReading(_ current: [BatteryPart: Int], force: Bool = false) {
+        let now = Date()
+        let charge = [isCharging(.left), isCharging(.right), isCharging(.chargingCase)]
+        let changed = levels != current || sharedCharge != charge
+        guard force || changed || now.timeIntervalSince(lastShared ?? .distantPast) >= 60 else { return }
+        Reading(date: now, left: current[.left], right: current[.right], box: current[.chargingCase],
+                leftCharging: charge[0], rightCharging: charge[1], boxCharging: charge[2]).save()
+        sharedCharge = charge
+        lastShared = now
+        lastReading = now
+        if Reading.defaults != nil {
+            WidgetCenter.shared.reloadAllTimelines()
+        }
+    }
+
     private func updateLevels() {
         var current = broadcastLevels
         var sources = Dictionary(uniqueKeysWithValues: current.keys.map { ($0, "三星广播") })
@@ -770,17 +790,7 @@ final class BluetoothMonitor: NSObject, ObservableObject {
                 sources[part] = "GATT 电池服务"
             }
         }
-        let now = Date()
-        if !current.isEmpty, levels != current || (scanning || reading) && now.timeIntervalSince(lastShared ?? .distantPast) >= Double(max(12, refreshInterval)) {
-            Reading(date: now, left: current[.left], right: current[.right], box: current[.chargingCase],
-                    leftCharging: isCharging(.left), rightCharging: isCharging(.right),
-                    boxCharging: isCharging(.chargingCase)).save()
-            lastShared = now
-            lastReading = now
-            if Reading.defaults != nil {
-                WidgetCenter.shared.reloadTimelines(ofKind: "BudsBattery")
-            }
-        }
+        if !current.isEmpty { shareReading(current) }
         if !current.isEmpty, levels != current { levels = current }
         if !current.isEmpty {
             if scheduledRefresh == nil || scheduledRefresh?.isCancelled == true { scheduleRefresh() }

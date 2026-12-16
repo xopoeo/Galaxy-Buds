@@ -14,7 +14,7 @@ struct Provider: TimelineProvider {
     }
 
     func getTimeline(in context: Context, completion: @escaping (Timeline<Entry>) -> Void) {
-        completion(Timeline(entries: [Entry(reading: Reading.latest)], policy: .after(Date().addingTimeInterval(1800))))
+        completion(Timeline(entries: [Entry(reading: Reading.latest)], policy: .after(Date().addingTimeInterval(900))))
     }
 }
 
@@ -79,7 +79,12 @@ struct WidgetView: View {
                 Text("Buds FE").font(.caption.weight(.semibold))
                 Spacer(minLength: 0)
                 if let reading {
-                    Text(reading.date, style: .time).font(.caption2).foregroundStyle(.white.opacity(0.6))
+                    HStack(spacing: 2) {
+                        Text(reading.date, style: .relative)
+                        Text("前")
+                    }
+                    .font(.caption2).foregroundStyle(.white.opacity(0.6))
+                    .lineLimit(1).minimumScaleFactor(0.7)
                 }
             }
             if reading == nil {
