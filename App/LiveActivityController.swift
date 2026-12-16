@@ -34,7 +34,7 @@ final class LiveActivityController {
             return
         }
         do {
-            _ = try Activity.request(attributes: BatteryActivityAttributes(name: "Galaxy Buds FE"),
+            _ = try Activity.request(attributes: BatteryActivityAttributes(name: "Galaxy Buds"),
                                      content: content, pushType: nil)
             log("已启动")
         } catch {

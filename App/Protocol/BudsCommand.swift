@@ -42,15 +42,22 @@ struct BudsCommand: Equatable {
     // MARK: 构造器
 
     static func noise(_ mode: NoiseMode) -> BudsCommand { .init(ID.noiseControls, [mode.rawValue], "噪声控制 \(mode.rawValue)") }
-    /// 第一代 FE：0 低，1 高。
-    static func ancLevel(_ level: Int) -> BudsCommand { .init(ID.ancLevel, [clamp(level, 1)], "降噪强度") }
-    /// 第一代 FE：0 弱，1 中，2 强。
-    static func ambientLevel(_ level: Int) -> BudsCommand { .init(ID.ambientLevel, [clamp(level, 2)], "环境音量") }
+    /// `levels` 是该型号的档位数（`BudsModel.ancLevels`），取值 0 到 levels-1。
+    static func ancLevel(_ level: Int, levels: Int) -> BudsCommand {
+        .init(ID.ancLevel, [clamp(level, max(0, levels - 1))], "降噪强度")
+    }
+    /// `levels` 是该型号的档位数（`BudsModel.ambientLevels`）。
+    static func ambientLevel(_ level: Int, levels: Int) -> BudsCommand {
+        .init(ID.ambientLevel, [clamp(level, max(0, levels - 1))], "环境音量")
+    }
     static func equalizer(_ preset: Int) -> BudsCommand { .init(ID.equalizer, [clamp(preset, equalizerPresets.count - 1)], "均衡器") }
     static func balance(_ value: Int) -> BudsCommand { .init(ID.balance, [clamp(value, 32)], "左右平衡") }
     static func sidetone(_ on: Bool) -> BudsCommand { .init(ID.sidetone, [flag(on)], "通话时环境音") }
     static func gamingMode(_ on: Bool) -> BudsCommand { .init(ID.gamingMode, [flag(on)], "游戏模式") }
-    static func ancOneEarbud(_ on: Bool) -> BudsCommand { .init(ID.ancOneEarbud, [flag(on)], "单耳降噪") }
+    /// Buds3 Pro 的负载是 `[0, 0, on]`，其他型号是 `[on]`。
+    static func ancOneEarbud(_ on: Bool, padded: Bool = false) -> BudsCommand {
+        .init(ID.ancOneEarbud, padded ? [0, 0, flag(on)] : [flag(on)], "单耳降噪")
+    }
     static func pauseMediaOnRemove(_ on: Bool) -> BudsCommand { .init(ID.inEarPauseMedia, [flag(on)], "摘下暂停") }
     /// 耳机内部保存的是“禁用”，所以取反。
     static func inEarCalls(_ on: Bool) -> BudsCommand { .init(ID.inEarCalls, [flag(!on)], "戴上后接听通话") }
@@ -77,6 +84,10 @@ struct BudsCommand: Equatable {
     // MARK: 固定选项
 
     static let equalizerPresets = ["标准", "低音增强", "柔和", "动态", "清晰", "高音增强"]
-    /// 与 `BudsModel.touchHoldNoiseModePairs` 对应的显示名称。
-    static let holdPairTitles = ["降噪 与 环境音", "降噪 与 关闭", "环境音 与 关闭"]
+
+    /// 长按切换组合的显示名称，例如“降噪 与 环境音”。
+    static func pairTitle(_ modes: Set<NoiseMode>) -> String {
+        let names: [(NoiseMode, String)] = [(.anc, "降噪"), (.ambient, "环境音"), (.adaptive, "自适应"), (.off, "关闭")]
+        return names.filter { modes.contains($0.0) }.map(\.1).joined(separator: " 与 ")
+    }
 }

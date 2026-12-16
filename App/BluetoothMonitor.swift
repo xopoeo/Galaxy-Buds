@@ -15,9 +15,12 @@ struct NearbyDevice: Identifiable {
     var named = true
     /// 厂商、广播类型、服务等可读描述。
     var detail: String?
+    /// 识别出的三星耳机型号，未识别为 `.unknown`。
+    var model: BudsModel = .unknown
 
     var identification: String {
-        if target { return connectable ? "Buds FE · 支持尝试 BLE 连接" : "Buds FE · 可接收广播" }
+        let label = model == .unknown ? "Galaxy Buds" : model.name
+        if target { return connectable ? "\(label) · 支持尝试 BLE 连接" : "\(label) · 可接收广播" }
         if samsung { return "三星广播或服务 · 型号待确认" }
         return "其他 BLE 设备"
     }
@@ -78,6 +81,11 @@ final class BluetoothMonitor: NSObject, ObservableObject {
     @Published private(set) var events: [DiagnosticEvent] = []
     @Published private(set) var deviceName: String?
     @Published private(set) var batterySource: [BatteryPart: String] = [:]
+    /// 自动识别出的耳机型号。上次识别的结果会保存，下次启动先显示它。
+    @Published private(set) var model: BudsModel = {
+        let id = UserDefaults.standard.string(forKey: "detectedModelID")
+        return BudsModel.all.first { $0.id == id } ?? .unknown
+    }()
     /// 根据广播电量变化推断出的充电状态。没有数据的部分不在字典里。
     @Published private(set) var charging: [BatteryPart: Bool] = [:]
     private var chargeTrackers: [BatteryPart: ChargeTracker] = [:]
@@ -125,12 +133,13 @@ final class BluetoothMonitor: NSObject, ObservableObject {
             alerts.reset()
         }
     }
-    /// 显示“声音”和“功能”页。第一代 FE 在 iOS 上没有可用的控制通道，默认隐藏。
+    /// 强制显示“声音”和“功能”页。关闭时，只有连上耳机并发现可写控制通道后才自动显示。
     @Published var showControls = UserDefaults.standard.bool(forKey: "showControls") {
         didSet { UserDefaults.standard.set(showControls, forKey: "showControls") }
     }
     @Published private var control: CBCharacteristic?
     private var pendingUpdate: ((inout ControlSettings) -> Void)?
+    private var lastProcessed: [UUID: Date] = [:]
     private var pendingEvents: [DiagnosticEvent] = []
     private var eventFlushScheduled = false
     private var probeStats = ProbeStats()
@@ -227,10 +236,10 @@ final class BluetoothMonitor: NSObject, ObservableObject {
             let tracked = Set(peers.map(\.identifier))
             let cutoff = Date().addingTimeInterval(-30)
             peers += vendorPeers.values.filter { $0.seen > cutoff && !tracked.contains($0.peripheral.identifier) }.map(\.peripheral)
-            let model = BudsModel.detect(modelNumber: "SM-R400")
+            let model = self.model
             if let index = model.controlPeerIndex(names: peers.map(\.name), selectedName: deviceName) {
                 let peer = peers[index]
-                _ = register(peer, advertisedName: peer.name, rssi: nil, samsung: true, modelMatch: true, connectable: true)
+                _ = register(peer, advertisedName: peer.name, rssi: nil, samsung: true, connectable: true, assumeBuds: true)
                 connect(to: peer.identifier, preservingSelection: true)
                 return
             }
@@ -238,7 +247,7 @@ final class BluetoothMonitor: NSObject, ObservableObject {
             if let selectedID, let peer = peripherals[selectedID],
                let candidate = devices.first(where: { $0.id == selectedID && $0.target }) {
                 _ = register(peer, advertisedName: candidate.name, rssi: candidate.rssi, samsung: true,
-                             modelMatch: true, connectable: true)
+                             connectable: true, assumeBuds: true)
                 connect(to: selectedID)
                 return
             }
@@ -294,7 +303,7 @@ final class BluetoothMonitor: NSObject, ObservableObject {
         guard probing else { return }
         log("探测设备清单", nil, [
             "数量": String(devices.count),
-            "设备": devices.map { "\($0.name)|\($0.target ? "FE" : "-")|\($0.samsung ? "三星" : "-")|\($0.connectable ? "可连接" : "不可连接")" }
+            "设备": devices.map { "\($0.name)|\($0.target ? "Buds" : "-")|\($0.samsung ? "三星" : "-")|\($0.connectable ? "可连接" : "不可连接")" }
                 .joined(separator: "; ")
         ])
         guard link == .idle else { return }
@@ -302,7 +311,7 @@ final class BluetoothMonitor: NSObject, ObservableObject {
         if candidate == nil {
             outer: for service in UUIDs.probeServices {
                 for peer in central.retrieveConnectedPeripherals(withServices: [service]) where Self.matchesTarget(peer.name ?? "") {
-                    candidate = register(peer, advertisedName: peer.name, rssi: nil, samsung: true, modelMatch: true, connectable: true)
+                    candidate = register(peer, advertisedName: peer.name, rssi: nil, samsung: true, connectable: true, assumeBuds: true)
                     break outer
                 }
             }
@@ -356,6 +365,12 @@ final class BluetoothMonitor: NSObject, ObservableObject {
         send(.versionQuery())
     }
 
+    /// 显示名称：识别出型号用型号名，否则用通用名称。
+    var displayName: String { model == .unknown ? "Galaxy Buds" : model.name }
+
+    /// “声音”和“功能”页是否显示：手动打开，或者已经发现可写的控制通道（说明这副耳机在 iPhone 上可控）。
+    var controlsVisible: Bool { showControls || control != nil }
+
     var canControl: Bool {
         link == .connected && trustedTarget &&
             !reading && control != nil && pendingCommand == nil
@@ -390,7 +405,7 @@ final class BluetoothMonitor: NSObject, ObservableObject {
         guard canControl, let active, let control, active.state == .connected else {
             log("控制命令被拒绝", selectedID, [
                 "操作": command.name, "原因": controlUnavailableReason,
-                "连接": link.title, "已识别 FE": trustedTarget ? "是" : "否",
+                "连接": link.title, "已识别为三星耳机": trustedTarget ? "是" : "否",
                 "控制特征": control == nil ? "无" : "有"
             ])
             controlMessage = controlUnavailableReason
@@ -550,6 +565,14 @@ final class BluetoothMonitor: NSObject, ObservableObject {
         DispatchQueue.main.asyncAfter(deadline: .now() + 10, execute: deadline)
     }
 
+    /// 记录识别出的型号。型号变化时保存并写入日志。
+    private func setModel(_ newModel: BudsModel, source: String) {
+        guard newModel != .unknown, newModel != model else { return }
+        model = newModel
+        UserDefaults.standard.set(newModel.id, forKey: "detectedModelID")
+        log("识别型号", selectedID, ["型号": newModel.name, "型号编号": newModel.modelNumbers.joined(separator: ", "), "依据": source])
+    }
+
     /// 切到“耳机”页或回到前台时调用：没有在扫描就立即读一次电量。
     func refreshOnShow() {
         guard state == .poweredOn, !scanning, !reading else { return }
@@ -559,15 +582,16 @@ final class BluetoothMonitor: NSObject, ObservableObject {
     private func beginScan() {
         stopScan()
         advertisements.removeAll()
+        lastProcessed.removeAll()
         devices.removeAll { $0.id != active?.identifier && $0.id != selectedID }
         peripherals = peripherals.filter { $0.key == active?.identifier || $0.key == selectedID }
         scanning = true
         listening = true
-        if link == .idle { status = "正在查找第一代 Galaxy Buds FE。" }
+        if link == .idle { status = "正在查找三星 Galaxy Buds。" }
 
         let connected = central.retrieveConnectedPeripherals(withServices: [UUIDs.samsung, UUIDs.battery, UUIDs.information])
         for peripheral in connected {
-            let candidate = register(peripheral, advertisedName: nil, rssi: nil, samsung: false, modelMatch: nil, connectable: true)
+            let candidate = register(peripheral, advertisedName: nil, rssi: nil, samsung: false, connectable: true)
             if candidate.target || captureAll {
                 log("系统已连接的 GATT 外设", peripheral.identifier, ["名称": candidate.name])
             }
@@ -597,8 +621,8 @@ final class BluetoothMonitor: NSObject, ObservableObject {
 
     @discardableResult
     private func register(_ peripheral: CBPeripheral, advertisedName: String?, rssi: Int?, samsung: Bool,
-                          modelMatch: Bool?, connectable: Bool, fallbackName: String? = nil,
-                          detail: String? = nil) -> NearbyDevice {
+                          model: BudsModel? = nil, connectable: Bool, fallbackName: String? = nil,
+                          detail: String? = nil, assumeBuds: Bool = false) -> NearbyDevice {
         let id = peripheral.identifier
         let old = devices.first { $0.id == id }
         let names = [advertisedName, peripheral.name].compactMap { $0 }
@@ -607,16 +631,21 @@ final class BluetoothMonitor: NSObject, ObservableObject {
         // 没有名字时，用厂商推断的称呼加标识后四位，方便区分同类设备。
         let inferred = fallbackName.map { "\($0) · \(String(id.uuidString.suffix(4)))" }
         let name = known ?? (oldNamed ? (old?.name ?? "未命名设备") : (inferred ?? old?.name ?? "未命名设备"))
+        // 型号来源：广播里的型号编号 > 名称 > 之前已识别的结果。任何一种识别出三星耳机，就算目标设备。
+        let nameModel = names.lazy.map { BudsModel.detect(modelNumber: nil, name: $0) }.first { $0 != .unknown }
+        let resolved = [model, nameModel, old?.model].compactMap { $0 }.first { $0 != .unknown }
         var candidate = NearbyDevice(
             id: id, name: name, rssi: rssi ?? old?.rssi,
-            target: modelMatch ?? (old?.target == true || names.contains(where: Self.matchesTarget)),
+            target: resolved != nil || assumeBuds || old?.target == true || names.contains(where: Self.matchesTarget),
             samsung: samsung || old?.samsung == true, connectable: connectable
         )
+        candidate.model = resolved ?? .unknown
         candidate.named = known != nil || oldNamed
         candidate.detail = old?.detail ?? detail
         peripherals[id] = peripheral
         if let index = devices.firstIndex(where: { $0.id == id }) {
             if old?.name != name || old?.target != candidate.target || old?.samsung != candidate.samsung
+                || old?.model != candidate.model
                 || old?.connectable != candidate.connectable || abs((old?.rssi ?? -150) - (candidate.rssi ?? -150)) >= 5 {
                 devices[index] = candidate
             }
@@ -627,8 +656,10 @@ final class BluetoothMonitor: NSObject, ObservableObject {
     }
 
     private static func matchesTarget(_ value: String) -> Bool {
-        let name = value.trimmingCharacters(in: .whitespacesAndNewlines).uppercased()
-        return name.range(of: #"^((GALAXY )?BUDS FE|SM-R400N?)( \([0-9A-F]{4}\))?$"#, options: .regularExpression) != nil
+        let name = value.trimmingCharacters(in: .whitespacesAndNewlines)
+        if BudsModel.detect(modelNumber: nil, name: name) != .unknown { return true }
+        // 以型号编号命名的设备，例如 “SM-R510”。
+        return name.range(of: #"^SM-R\d{3}[A-Z]?( \([0-9A-F]{4}\))?$"#, options: [.regularExpression, .caseInsensitive]) != nil
     }
 
     private func connectAutomatically() {
@@ -653,19 +684,18 @@ final class BluetoothMonitor: NSObject, ObservableObject {
         }
         selectedID = candidate.id
         lastBroadcast = nil
-        deviceName = candidate.name == "未命名设备" ? "Galaxy Buds FE" : candidate.name
+        deviceName = candidate.named ? candidate.name : (candidate.model == .unknown ? "Galaxy Buds" : candidate.model.name)
         advertisedToken = nil
         broadcastLevels = [:]
+        setModel(candidate.model, source: "选择设备")
         updateLevels()
-        log("选择 Buds FE", candidate.id, ["名称": candidate.name])
+        log("选择耳机", candidate.id, ["名称": candidate.name, "型号": candidate.model == .unknown ? "未识别" : candidate.model.name])
     }
 
-    // Pinna-Buds-FE learns a set token from the selected identity, then matches later broadcasts to it.
+    // 从选中的耳机身份学到一个 6 字节标识，之后只接收匹配这个标识的广播。
     private func receiveBattery(_ data: Data, from candidate: NearbyDevice) -> [String: String] {
         let selected = selectedID == candidate.id && candidate.target
-        let model = AdvertisementDecoder.modelColorID(data).map { BudsModel.detect(colorID: $0) }
-        guard model == nil || model == .unknown || model?.id == "budsfe",
-              selected || advertisedToken != nil,
+        guard selected || advertisedToken != nil,
               let decoded = AdvertisementDecoder.decode(data, tokens: advertisedToken.map { [$0] } ?? []),
               let token = decoded.token else { return [:] }
         if advertisedToken == nil, selected, decoded.hasBatteryValues { advertisedToken = token }
@@ -755,7 +785,7 @@ final class BluetoothMonitor: NSObject, ObservableObject {
         guard reading else { return }
         reading = false
         if !trustedTarget {
-            status = "此设备尚未确认为第一代 Buds FE。诊断页可查看已发现的服务。"
+            status = "此设备尚未确认为三星 Galaxy Buds。诊断页可查看已发现的服务。"
         } else if levels.isEmpty {
             status = "本次未读到能确认归属的电量。打开充电盒后可再试。"
         } else {
@@ -770,7 +800,8 @@ final class BluetoothMonitor: NSObject, ObservableObject {
         let changed = levels != current || sharedCharge != charge
         guard force || changed || now.timeIntervalSince(lastShared ?? .distantPast) >= 60 else { return }
         Reading(date: now, left: current[.left], right: current[.right], box: current[.chargingCase],
-                leftCharging: charge[0], rightCharging: charge[1], boxCharging: charge[2]).save()
+                leftCharging: charge[0], rightCharging: charge[1], boxCharging: charge[2],
+                deviceName: displayName).save()
         sharedCharge = charge
         lastShared = now
         lastReading = now
@@ -829,11 +860,11 @@ final class BluetoothMonitor: NSObject, ObservableObject {
     private func log(_ event: String, _ device: UUID?, _ fields: [String: String] = [:]) {
         let entry = DiagnosticEvent(event: event, device: device, fields: fields)
         DiagnosticLogFile.shared.append(entry)
-        // 界面上的记录合并后每 0.5 秒刷新一次，避免扫描时每条广播都重绘页面。
+        // 界面上的记录合并后每秒刷新一次，避免扫描时每条广播都重绘页面。
         pendingEvents.append(entry)
         guard !eventFlushScheduled else { return }
         eventFlushScheduled = true
-        DispatchQueue.main.asyncAfter(deadline: .now() + 0.5) { [weak self] in self?.flushEvents() }
+        DispatchQueue.main.asyncAfter(deadline: .now() + 1) { [weak self] in self?.flushEvents() }
     }
 
     private func flushEvents() {
@@ -841,7 +872,7 @@ final class BluetoothMonitor: NSObject, ObservableObject {
         guard !pendingEvents.isEmpty else { return }
         events.append(contentsOf: pendingEvents)
         pendingEvents.removeAll()
-        if events.count > 750 { events.removeFirst(events.count - 750) }
+        if events.count > DiagnosticLogFile.maxEvents { events.removeFirst(events.count - DiagnosticLogFile.maxEvents) }
     }
 
     private func recordHistory(_ current: [BatteryPart: Int]) {
@@ -880,7 +911,8 @@ final class BluetoothMonitor: NSObject, ObservableObject {
             left: levels[.left], right: levels[.right], box: levels[.chargingCase], date: Date(),
             leftCharging: levels[.left] == nil ? nil : isCharging(.left),
             rightCharging: levels[.right] == nil ? nil : isCharging(.right),
-            boxCharging: levels[.chargingCase] == nil ? nil : isCharging(.chargingCase)
+            boxCharging: levels[.chargingCase] == nil ? nil : isCharging(.chargingCase),
+            deviceName: displayName
         )
         liveActivity.sync(enabled: liveActivityEnabled, state: state, force: force) { [weak self] message in
             self?.log("实时活动", nil, ["信息": message])
@@ -946,25 +978,45 @@ extension BluetoothMonitor: CBCentralManagerDelegate {
     func centralManager(_ central: CBCentralManager, didDiscover peripheral: CBPeripheral,
                         advertisementData: [String: Any], rssi RSSI: NSNumber) {
         guard listening else { return }
+        let id = peripheral.identifier
         let manufacturer = advertisementData[CBAdvertisementDataManufacturerDataKey] as? Data
         let name = advertisementData[CBAdvertisementDataLocalNameKey] as? String
         let identity = AdvertisementDecoder.identity(localName: name, peripheralName: peripheral.name, manufacturer: manufacturer)
         let vendorMatch = identity.manufacturerID == 0x0075
         let serviceIDs = advertisementData[CBAdvertisementDataServiceUUIDsKey] as? [CBUUID] ?? []
         let serviceData = advertisementData[CBAdvertisementDataServiceDataKey] as? [CBUUID: Data] ?? [:]
+        let samsungService = serviceIDs.contains(UUIDs.samsung) || serviceData[UUIDs.samsung] != nil
+        let budsAd = identity.model != .unknown || identity.likelyBuds
+        let existing = devices.first { $0.id == id }
+
+        // 附近的设备很多时，广播每秒成百上千条。和耳机无关的设备直接跳过，
+        // 其他三星设备和“记录所有广播”时的杂项设备每秒最多处理一次，避免占满主线程。
+        if !budsAd, existing?.target != true, active?.identifier != id {
+            if !vendorMatch, !samsungService, !captureAll, existing == nil { return }
+            let now = Date()
+            if now.timeIntervalSince(lastProcessed[id] ?? .distantPast) < 1 { return }
+            lastProcessed[id] = now
+        }
+
         let rssi = RSSI.intValue == 127 ? nil : RSSI.intValue
-        let label = DeviceLabeler.describe(
-            manufacturer: manufacturer,
-            serviceUUIDs: serviceIDs.map(\.uuidString) + serviceData.keys.map(\.uuidString),
-            model: identity.model)
+        // 描述只在第一次需要时计算。
+        let label = existing?.detail == nil
+            ? DeviceLabeler.describe(
+                manufacturer: manufacturer,
+                serviceUUIDs: serviceIDs.map(\.uuidString) + serviceData.keys.map(\.uuidString),
+                model: identity.model)
+            : nil
         let candidate = register(peripheral,
             advertisedName: name, rssi: rssi,
-            samsung: vendorMatch || serviceIDs.contains(UUIDs.samsung) || serviceData[UUIDs.samsung] != nil,
-            modelMatch: identity.model == .unknown ? nil : identity.model.id == "budsfe",
+            samsung: vendorMatch || samsungService,
+            model: identity.model == .unknown ? nil : identity.model,
             connectable: (advertisementData[CBAdvertisementDataIsConnectable] as? NSNumber)?.boolValue == true
                 || peripheral.state == .connected,
-            fallbackName: label.title, detail: label.detail
+            fallbackName: label?.title, detail: label?.detail
         )
+        if candidate.target, candidate.id == selectedID, candidate.model != .unknown {
+            setModel(candidate.model, source: "广播里的型号编号")
+        }
         if candidate.connectable && (serviceIDs.contains(UUIDs.samsung) || serviceData[UUIDs.samsung] != nil) {
             vendorPeers = vendorPeers.filter { Date().timeIntervalSince($0.value.seen) < 30 }
             vendorPeers[peripheral.identifier] = (peripheral, Date())
@@ -981,7 +1033,8 @@ extension BluetoothMonitor: CBCentralManagerDelegate {
             let fields = advertisementData.mapValues(DiagnosticValue.display)
             let previous = advertisements[candidate.id]
             let now = Date()
-            if previous?.fields != fields && now.timeIntervalSince(previous?.time ?? .distantPast) >= 2 {
+            // 诊断记录最多 100 条，同一设备的广播至少隔 10 秒且内容变化才记一次。
+            if previous?.fields != fields && now.timeIntervalSince(previous?.time ?? .distantPast) >= 10 {
                 advertisements[candidate.id] = (fields, now)
                 var snapshot = fields
                 snapshot["设备名称"] = candidate.name
@@ -1020,8 +1073,7 @@ extension BluetoothMonitor: CBCentralManagerDelegate {
             "系统连接状态": String(peripheral.state.rawValue)
         ])
         guard event == .peerConnected else { return }
-        let candidate = register(peripheral, advertisedName: peripheral.name, rssi: nil, samsung: true,
-                                 modelMatch: nil, connectable: true)
+        let candidate = register(peripheral, advertisedName: peripheral.name, rssi: nil, samsung: true, connectable: true)
         if probing, link == .idle, candidate.target { connect(to: peripheral.identifier, preservingSelection: true) }
     }
 
@@ -1169,7 +1221,9 @@ extension BluetoothMonitor: CBPeripheralDelegate {
                 fields["文本"] = text
                 if modelCharacteristics.contains(key) {
                     let model = text.trimmingCharacters(in: .controlCharacters.union(.whitespacesAndNewlines))
-                    trustedTarget = BudsModel.detect(modelNumber: model).id == "budsfe" || Self.matchesTarget(model)
+                    let detected = BudsModel.detect(modelNumber: model)
+                    trustedTarget = detected != .unknown || Self.matchesTarget(model)
+                    setModel(detected, source: "设备信息服务 \(model)")
                     if trustedTarget && selectedID == nil,
                        let candidate = devices.first(where: { $0.id == peripheral.identifier }) {
                         select(candidate)

@@ -1,7 +1,7 @@
 import Foundation
 
 /// 最近一次从本应用发给耳机的设置。
-/// 第一代 Buds FE 通过 BLE 不会回报当前状态，所以界面只能显示“上次发送的值”。
+/// 耳机通过 BLE 不会回报当前状态，所以界面只能显示“上次发送的值”。
 struct ControlSettings: Codable, Equatable {
     var noise: NoiseMode?
     var ancLevel = 1

@@ -18,7 +18,20 @@ struct HomeView: View {
     @Environment(\.openURL) private var openURL
     @Environment(\.dynamicTypeSize) private var textSize
 
-    private let noiseModes: [NoiseMode] = [.anc, .off, .ambient]
+    /// 当前型号支持的噪声模式，未识别时用最常见的三种。
+    private var noiseModes: [NoiseMode] {
+        let supported = bluetooth.model.noiseModes
+        return [NoiseMode.anc, .off, .ambient, .adaptive].filter { supported.contains($0) }
+    }
+
+    /// 档位标签：2 档“低 高”，3 档“弱 中 强”，其他用数字。
+    private static func levelOptions(_ count: Int) -> [String] {
+        switch count {
+        case 2: return ["低", "高"]
+        case 3: return ["弱", "中", "强"]
+        default: return (1...max(count, 1)).map(String.init)
+        }
+    }
 
     var body: some View {
         NavigationStack {
@@ -26,7 +39,7 @@ struct HomeView: View {
                 VStack(spacing: 16) {
                     header
                     hero
-                    if bluetooth.showControls {
+                    if bluetooth.controlsVisible {
                         noiseCard
                         ControlStatusCard(bluetooth: bluetooth)
                     }
@@ -45,7 +58,7 @@ struct HomeView: View {
     private var header: some View {
         HStack(alignment: .top) {
             VStack(alignment: .leading, spacing: 10) {
-                Text("Galaxy Buds FE").font(.largeTitle.bold())
+                Text(bluetooth.displayName).font(.largeTitle.bold()).lineLimit(1).minimumScaleFactor(0.6)
                 StatusPill(
                     text: bluetooth.state == .poweredOn ? bluetooth.connectionSummary : bluetooth.radioStatus,
                     color: bluetooth.levels.isEmpty ? .secondary : Theme.good,
@@ -80,9 +93,11 @@ struct HomeView: View {
         VStack(spacing: 24) {
             ZStack {
                 Circle().fill(Theme.accent.opacity(0.35)).frame(width: 180, height: 180).blur(radius: 50)
-                Image("BudsFE")
-                    .resizable().scaledToFit()
-                    .frame(maxWidth: 230, maxHeight: 140)
+                // 用系统图标代替产品图，所有型号通用。
+                Image(systemName: bluetooth.model.symbol)
+                    .font(.system(size: 84, weight: .light))
+                    .foregroundStyle(Theme.gradient)
+                    .frame(height: 120)
                     .accessibilityHidden(true)
             }
             // 左右耳机并排，间距拉开；充电盒单独放在下面一行。
@@ -113,20 +128,22 @@ struct HomeView: View {
                     Text("上次设置：\(mode.zhTitle)").font(.caption).foregroundStyle(.secondary)
                 }
             }
-            HStack(spacing: 10) {
+            LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 10), count: noiseModes.count > 3 ? 2 : max(noiseModes.count, 1)),
+                      spacing: 10) {
                 ForEach(noiseModes) { mode in
                     OptionTile(title: mode.zhTitle, symbol: mode.zhSymbol, selected: bluetooth.settings.noise == mode) {
                         bluetooth.send(.noise(mode)) { $0.noise = mode }
                     }
                 }
             }
-            if bluetooth.settings.noise == .anc {
-                ChoiceBar(title: "降噪强度", options: ["低", "高"], selection: bluetooth.settings.ancLevel) { level in
-                    bluetooth.send(.ancLevel(level)) { $0.ancLevel = level }
+            let model = bluetooth.model
+            if bluetooth.settings.noise == .anc, model.has(.ancLevel), model.ancLevels > 1 {
+                ChoiceBar(title: "降噪强度", options: Self.levelOptions(model.ancLevels), selection: bluetooth.settings.ancLevel) { level in
+                    bluetooth.send(.ancLevel(level, levels: model.ancLevels)) { $0.ancLevel = level }
                 }
-            } else if bluetooth.settings.noise == .ambient {
-                ChoiceBar(title: "环境音量", options: ["弱", "中", "强"], selection: bluetooth.settings.ambientLevel) { level in
-                    bluetooth.send(.ambientLevel(level)) { $0.ambientLevel = level }
+            } else if bluetooth.settings.noise == .ambient, model.has(.ambientLevel), model.ambientLevels > 1 {
+                ChoiceBar(title: "环境音量", options: Self.levelOptions(model.ambientLevels), selection: bluetooth.settings.ambientLevel) { level in
+                    bluetooth.send(.ambientLevel(level, levels: model.ambientLevels)) { $0.ambientLevel = level }
                 }
             }
         }

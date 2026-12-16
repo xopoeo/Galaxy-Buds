@@ -41,47 +41,46 @@ struct DiagnosticEvent: Identifiable, Encodable {
     }
 }
 
-/// 把诊断记录追加到磁盘，应用被系统结束后仍能导出。超过上限时丢弃最旧的一半。
+/// 把最近的诊断记录保存到磁盘，应用被系统结束后仍能导出。最多保留 `maxEvents` 条，超出时丢弃最旧的。
 final class DiagnosticLogFile {
     static let shared = DiagnosticLogFile()
+    static let maxEvents = 100
 
     private let queue = DispatchQueue(label: "galaxybuds.diagnostics.file")
-    private let limit = 2_000_000
+    /// 已编码的记录，每条一行。只在 `queue` 上访问。
+    private var lines: [Data] = []
     let url: URL
 
     private init() {
         let base = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
         try? FileManager.default.createDirectory(at: base, withIntermediateDirectories: true)
         url = base.appendingPathComponent("diagnostics.ndjson")
+        if let saved = try? Data(contentsOf: url) {
+            lines = saved.split(separator: 0x0A, omittingEmptySubsequences: true).map { Data($0) + [0x0A] }
+            if lines.count > Self.maxEvents { lines.removeFirst(lines.count - Self.maxEvents) }
+        }
     }
 
     /// 编码和写盘都在后台队列完成，不占用主线程。
     func append(_ event: DiagnosticEvent) {
-        queue.async { [url, limit] in
+        queue.async { [self] in
             guard let data = DiagnosticEvent.line(event) else { return }
-            if !FileManager.default.fileExists(atPath: url.path) {
-                FileManager.default.createFile(atPath: url.path, contents: nil)
-            }
-            guard let handle = try? FileHandle(forWritingTo: url) else { return }
-            defer { try? handle.close() }
-            _ = try? handle.seekToEnd()
-            try? handle.write(contentsOf: data)
-            let size = (try? handle.offset()) ?? 0
-            if size > UInt64(limit), let whole = try? Data(contentsOf: url) {
-                var tail = whole.suffix(whole.count / 2)
-                if let newline = tail.firstIndex(of: 0x0A) { tail = tail.suffix(from: tail.index(after: newline)) }
-                try? Data(tail).write(to: url, options: .atomic)
-            }
+            lines.append(data)
+            if lines.count > Self.maxEvents { lines.removeFirst(lines.count - Self.maxEvents) }
+            try? Data(lines.joined()).write(to: url, options: .atomic)
         }
     }
 
     /// 读取全部已保存的记录。同步等待写入队列，保证导出包含最新内容。
     func read() -> Data {
-        queue.sync { (try? Data(contentsOf: url)) ?? Data() }
+        queue.sync { Data(lines.joined()) }
     }
 
     func clear() {
-        queue.async { [url] in try? FileManager.default.removeItem(at: url) }
+        queue.async { [self] in
+            lines.removeAll()
+            try? FileManager.default.removeItem(at: url)
+        }
     }
 }
 

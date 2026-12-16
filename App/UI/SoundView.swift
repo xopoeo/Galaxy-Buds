@@ -11,9 +11,9 @@ struct SoundView: View {
             ScrollView {
                 VStack(spacing: 16) {
                     ControlStatusCard(bluetooth: bluetooth)
-                    equalizerCard
-                    balanceCard
-                    togglesCard
+                    if bluetooth.model.has(.equalizer) { equalizerCard }
+                    if bluetooth.model.has(.balance) { balanceCard }
+                    if bluetooth.model.has(.sidetone) || bluetooth.model.has(.gamingMode) { togglesCard }
                 }
                 .padding(.horizontal, 18).padding(.bottom, 28)
                 .frame(maxWidth: 580).frame(maxWidth: .infinity)
@@ -74,11 +74,17 @@ struct SoundView: View {
 
     private var togglesCard: some View {
         VStack(spacing: 8) {
-            ToggleRow(title: "通话时环境音", subtitle: "通话时能听到自己的声音", symbol: "phone.arrow.up.right",
-                      isOn: bluetooth.flag(\.sidetone, BudsCommand.sidetone))
-            Divider().overlay(Color.white.opacity(0.08))
-            ToggleRow(title: "游戏模式", subtitle: "降低音频延迟", symbol: "gamecontroller",
-                      isOn: bluetooth.flag(\.gaming, BudsCommand.gamingMode))
+            if bluetooth.model.has(.sidetone) {
+                ToggleRow(title: "通话时环境音", subtitle: "通话时能听到自己的声音", symbol: "phone.arrow.up.right",
+                          isOn: bluetooth.flag(\.sidetone, BudsCommand.sidetone))
+            }
+            if bluetooth.model.has(.sidetone), bluetooth.model.has(.gamingMode) {
+                Divider().overlay(Color.white.opacity(0.08))
+            }
+            if bluetooth.model.has(.gamingMode) {
+                ToggleRow(title: "游戏模式", subtitle: "降低音频延迟", symbol: "gamecontroller",
+                          isOn: bluetooth.flag(\.gaming, BudsCommand.gamingMode))
+            }
         }
         .card()
         .disabled(!bluetooth.canControl)

@@ -24,7 +24,7 @@ targets:
         CFBundleDisplayName: Galaxy Buds
         CFBundleShortVersionString: "$(MARKETING_VERSION)"
         CFBundleVersion: "$(CURRENT_PROJECT_VERSION)"
-        NSBluetoothAlwaysUsageDescription: 用于识别你的 Galaxy Buds FE、读取耳机和充电盒电量，以及记录蓝牙诊断信息。
+        NSBluetoothAlwaysUsageDescription: 用于识别你的三星 Galaxy Buds、读取耳机和充电盒电量，以及记录蓝牙诊断信息。
         NSSupportsLiveActivities: true
         NSLocationWhenInUseUsageDescription: 用于记录收到耳机广播时手机所在的位置，方便你在耳机丢失后找回。位置只保存在本机。
         UILaunchScreen: {}

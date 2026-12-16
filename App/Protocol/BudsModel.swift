@@ -68,9 +68,16 @@ struct BudsModel: Equatable, Identifiable {
 
     func has(_ f: Feature) -> Bool { features.contains(f) }
 
+    /// 长按耳机时可以轮流切换的噪声模式组合：该型号支持的模式两两组合。
+    /// 不支持长按设置的型号返回空。
     var touchHoldNoiseModePairs: [Set<NoiseMode>] {
-        guard id == "budsfe" else { return [] }
-        return [[.anc, .ambient], [.anc, .off], [.ambient, .off]]
+        guard has(.touchHold) else { return [] }
+        let order = [NoiseMode.anc, .ambient, .adaptive, .off].filter { noiseModes.contains($0) }
+        var pairs: [Set<NoiseMode>] = []
+        for i in order.indices {
+            for j in order.indices where j > i { pairs.append([order[i], order[j]]) }
+        }
+        return pairs
     }
 
     static let unknown = BudsModel(

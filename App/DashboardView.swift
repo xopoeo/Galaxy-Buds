@@ -30,7 +30,7 @@ struct DashboardView: View {
                     .tabItem { Label("位置", systemImage: "mappin.and.ellipse") }
                     .tag(Tab.place)
             }
-            if bluetooth.showControls {
+            if bluetooth.controlsVisible {
                 SoundView(bluetooth: bluetooth)
                     .tabItem { Label("声音", systemImage: "slider.horizontal.3") }
                     .tag(Tab.sound)

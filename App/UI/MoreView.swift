@@ -53,7 +53,7 @@ struct MoreView: View {
                     }
                     .tint(Theme.accent)
                 } footer: {
-                    Text("第一代 Buds FE 在 iPhone 上没有可用的控制通道，这两页默认隐藏。仅用于测试。")
+                    Text("不少三星耳机（例如 Buds FE）在 iPhone 上没有可用的控制通道。应用发现耳机提供可写的控制通道时，这两页会自动出现；打开这个开关可以强制显示，仅用于测试。")
                 }
                 .listRowBackground(Theme.cardFill)
 
@@ -83,7 +83,7 @@ struct MoreView: View {
 
                 Section("关于") {
                     LabeledContent("版本", value: DeviceInfo.appVersion)
-                    LabeledContent("适用设备", value: "Galaxy Buds FE（第一代）")
+                    LabeledContent("当前耳机", value: bluetooth.model == .unknown ? "自动识别中" : bluetooth.model.name)
                 }
                 .listRowBackground(Theme.cardFill)
             }

@@ -76,7 +76,7 @@ struct WidgetView: View {
         VStack(alignment: .leading, spacing: 8) {
             HStack(spacing: 5) {
                 Image(systemName: "earbuds").font(.caption.weight(.semibold)).foregroundStyle(WidgetPalette.accent2)
-                Text("Buds FE").font(.caption.weight(.semibold))
+                Text(reading?.deviceName ?? "Galaxy Buds").font(.caption.weight(.semibold)).lineLimit(1)
                 Spacer(minLength: 0)
                 if let reading {
                     HStack(spacing: 2) {
@@ -120,7 +120,7 @@ struct WidgetView: View {
 
     private var lockScreen: some View {
         VStack(alignment: .leading, spacing: 2) {
-            Label("Buds FE", systemImage: "earbuds").font(.caption.weight(.semibold))
+            Label(reading?.deviceName ?? "Galaxy Buds", systemImage: "earbuds").font(.caption.weight(.semibold))
             Text("左 \(reading?.left.map { "\($0)%" } ?? "--")  右 \(reading?.right.map { "\($0)%" } ?? "--")")
                 .font(.footnote.weight(.semibold)).monospacedDigit()
             Text("盒 \(reading?.box.map { "\($0)%" } ?? "--")").font(.caption2).monospacedDigit()

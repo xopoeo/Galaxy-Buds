@@ -13,7 +13,7 @@ private struct LockScreenBattery: View {
         VStack(alignment: .leading, spacing: 10) {
             HStack(spacing: 6) {
                 Image(systemName: "earbuds").foregroundStyle(WidgetPalette.accent2)
-                Text("Buds FE").font(.subheadline.weight(.semibold))
+                Text(state.deviceName ?? "Galaxy Buds").font(.subheadline.weight(.semibold))
                 Spacer()
                 Text(stale ? "数据可能已过期" : "读取于")
                     .font(.caption2).foregroundStyle(.white.opacity(0.6))

@@ -238,7 +238,8 @@ precondition(hex(BudsCommand.noise(.off).frame) == "FD 04 00 78 00 F0 81 DD")
 precondition(hex(BudsCommand.noise(.anc).frame) == "FD 04 00 78 01 D1 91 DD")
 precondition(hex(BudsCommand.noise(.ambient).frame) == "FD 04 00 78 02 B2 A1 DD")
 let allCommands: [BudsCommand] = [
-    .noise(.off), .noise(.anc), .noise(.ambient), .ancLevel(0), .ancLevel(1), .ambientLevel(0), .ambientLevel(2),
+    .noise(.off), .noise(.anc), .noise(.ambient), .noise(.adaptive), .ancLevel(0, levels: 2), .ancLevel(1, levels: 2),
+    .ambientLevel(0, levels: 3), .ambientLevel(2, levels: 3), .ancOneEarbud(true, padded: true),
     .equalizer(0), .equalizer(5), .balance(0), .balance(32), .sidetone(true), .gamingMode(false), .ancOneEarbud(true),
     .pauseMediaOnRemove(true), .inEarCalls(true), .seamless(true), .edgeVolume(true), .find(true), .find(false),
     .versionQuery(), .touchHoldNoiseModes([.anc, .ambient])
@@ -248,8 +249,11 @@ for command in allCommands {
     precondition(decoded?.id == command.id && decoded?.payload == command.payload)
 }
 // 取值会被限制在耳机接受的范围内。
-precondition(BudsCommand.ancLevel(9).payload == Data([1]))
-precondition(BudsCommand.ambientLevel(-3).payload == Data([0]))
+precondition(BudsCommand.ancLevel(9, levels: 2).payload == Data([1]))
+precondition(BudsCommand.ancLevel(9, levels: 5).payload == Data([4]))
+precondition(BudsCommand.ambientLevel(-3, levels: 3).payload == Data([0]))
+precondition(BudsCommand.ancOneEarbud(true).payload == Data([1]))
+precondition(BudsCommand.ancOneEarbud(true, padded: true).payload == Data([0, 0, 1]))
 precondition(BudsCommand.equalizer(99).payload == Data([5]))
 precondition(BudsCommand.balance(99).payload == Data([32]))
 // 两个设置在耳机内部是反向保存的。
@@ -257,5 +261,16 @@ precondition(BudsCommand.inEarCalls(true).payload == Data([0]))
 precondition(BudsCommand.seamless(false).payload == Data([1]))
 precondition(BudsCommand.touchHoldNoiseModes([.anc, .ambient]).payload == Data([0x09, 0x09]))
 precondition(BudsCommand.equalizerPresets.count == 6)
-precondition(BudsModel.detect(modelNumber: "SM-R400").touchHoldNoiseModePairs.count == BudsCommand.holdPairTitles.count)
+// 长按切换组合按型号生成。
+let fePairs = BudsModel.detect(modelNumber: "SM-R400").touchHoldNoiseModePairs
+precondition(fePairs == [[.anc, .ambient], [.anc, .off], [.ambient, .off]])
+precondition(BudsCommand.pairTitle([.ambient, .anc]) == "降噪 与 环境音")
+precondition(BudsModel.detect(modelNumber: "SM-R630").touchHoldNoiseModePairs.count == 6)
+precondition(BudsModel.detect(modelNumber: "SM-R175").touchHoldNoiseModePairs.isEmpty)
+// 型号识别：型号编号、名称、广播颜色编号。
+precondition(BudsModel.detect(modelNumber: "SM-R510").id == "buds2pro")
+precondition(BudsModel.detect(modelNumber: nil, name: "Galaxy Buds3 Pro (1A2B)").id == "buds3pro")
+precondition(BudsModel.detect(modelNumber: nil, name: "Galaxy Buds2 (1A2B)").id == "buds2")
+precondition(BudsModel.detect(colorID: 340).id == "buds3pro")
+precondition(BudsModel.detect(colorID: 1) == .unknown)
 print("广播、GATT 电量和声音控制帧测试通过")

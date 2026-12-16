@@ -8,6 +8,8 @@ struct Reading: Codable {
     var leftCharging: Bool?
     var rightCharging: Bool?
     var boxCharging: Bool?
+    /// 识别出的耳机型号名称，小组件用它做标题。
+    var deviceName: String?
 
     static let originalGroup = "group.io.github.xopoeo.galaxybuds"
 
