@@ -29,6 +29,27 @@ final class BluetoothMonitor: NSObject, ObservableObject {
         static let model = CBUUID(string: "2A24")
         static let firmware = CBUUID(string: "2A26")
         static let samsung = CBUUID(string: "A7A473E9-19C6-491B-AEA6-7EA92B8F043A")
+        static let fastPair = CBUUID(string: "FE2C")
+        /// 探测时向系统查询的服务。覆盖三星私有服务、标准服务、Fast Pair 和 LE Audio。
+        static let probeServices: [CBUUID] = [
+            samsung, battery, information, CBUUID(string: "1800"), fastPair,
+            CBUUID(string: "1844"), CBUUID(string: "1846"), CBUUID(string: "184E")
+        ]
+    }
+
+    /// 一次控制通道探测的统计，用来在日志末尾给出结论。
+    private struct ProbeStats {
+        var retrievedPeers = 0
+        var samsungAdvertisements = 0
+        var connectableSamsung = 0
+        var connectionEvents = 0
+        var connectAttempts = 0
+        var connected = false
+        var services: [String] = []
+        var controlFound = false
+        var notifyCharacteristics = 0
+        var notificationsReceived = 0
+        var lastError: String?
     }
 
     enum LinkState {
@@ -56,8 +77,23 @@ final class BluetoothMonitor: NSObject, ObservableObject {
     @Published private(set) var status = "打开充电盒，将耳机靠近 iPhone。"
     @Published var captureAll = false
     @Published private(set) var controlMessage: String?
-    @Published private(set) var pendingSound: Sound?
+    @Published private(set) var pendingCommand: BudsCommand?
+    @Published private(set) var probing = false
+    @Published var settings = ControlSettings.load() {
+        didSet { settings.save() }
+    }
+    @Published var liveActivityEnabled = UserDefaults.standard.object(forKey: "liveActivityEnabled") as? Bool ?? true {
+        didSet {
+            UserDefaults.standard.set(liveActivityEnabled, forKey: "liveActivityEnabled")
+            syncLiveActivity(force: true)
+        }
+    }
+    private let liveActivity = LiveActivityController()
     @Published private var control: CBCharacteristic?
+    private var pendingUpdate: ((inout ControlSettings) -> Void)?
+    private var probeStats = ProbeStats()
+    private var probeTimers: [DispatchWorkItem] = []
+    private var notifying: Set<ObjectIdentifier> = []
     private var lastShared: Date?
     private var foreground = true
     private var scheduledRefresh: DispatchWorkItem?
@@ -93,7 +129,7 @@ final class BluetoothMonitor: NSObject, ObservableObject {
         guard foreground, state == .poweredOn, refreshInterval > 0 else { return }
         let task = DispatchWorkItem { [weak self] in
             guard let self else { return }
-            if !self.scanning && !self.reading && self.pendingSound == nil { self.refresh() }
+            if !self.scanning && !self.reading && self.pendingCommand == nil && !self.probing { self.refresh() }
             self.scheduleRefresh()
         }
         scheduledRefresh = task
@@ -101,7 +137,7 @@ final class BluetoothMonitor: NSObject, ObservableObject {
     }
 
     func detectControls() {
-        guard state == .poweredOn, pendingSound == nil else { return }
+        guard state == .poweredOn, pendingCommand == nil else { return }
         if link == .idle {
             var peers = central.retrieveConnectedPeripherals(withServices: [UUIDs.samsung])
             let tracked = Set(peers.map(\.identifier))
@@ -126,36 +162,183 @@ final class BluetoothMonitor: NSObject, ObservableObject {
         refresh()
     }
 
+    // MARK: 控制通道探测
+
+    /// 一次完整的控制通道探测：向系统查询已连接外设、注册连接事件、扫描、开启传输桥接后连接，
+    /// 然后列出全部服务和特征并订阅通知。每一步都写入诊断记录，最后给出结论。
+    func probeControlChannel() {
+        guard state == .poweredOn, !probing, pendingCommand == nil else { return }
+        probing = true
+        probeStats = ProbeStats()
+        probeTimers.forEach { $0.cancel() }
+        probeTimers.removeAll()
+        log("控制通道探测开始", selectedID, environmentFields())
+
+        for output in AVAudioSession.sharedInstance().currentRoute.outputs {
+            log("音频输出", nil, ["名称": output.portName, "类型": output.portType.rawValue, "UID": output.uid])
+        }
+        var systemPeers = Set<UUID>()
+        for service in UUIDs.probeServices {
+            let found = central.retrieveConnectedPeripherals(withServices: [service])
+            systemPeers.formUnion(found.map(\.identifier))
+            log("系统已连接外设查询", nil, [
+                "服务": service.uuidString, "数量": String(found.count),
+                "设备": found.map { "\($0.name ?? "未命名") \($0.identifier.uuidString)" }.joined(separator: "; ")
+            ])
+        }
+        probeStats.retrievedPeers = systemPeers.count
+        central.registerForConnectionEvents(options: [.serviceUUIDs: UUIDs.probeServices])
+        log("已注册系统连接事件", nil, ["服务": UUIDs.probeServices.map(\.uuidString).joined(separator: ", ")])
+
+        suppressAutomaticConnection = false
+        if link == .connected, let active {
+            inspect(active)
+        } else {
+            beginScan()
+        }
+        schedule(after: 13) { [weak self] in self?.probeConnectStep() }
+        schedule(after: 36) { [weak self] in self?.finishProbe() }
+    }
+
+    private func schedule(after seconds: Double, _ work: @escaping () -> Void) {
+        let item = DispatchWorkItem(block: work)
+        probeTimers.append(item)
+        DispatchQueue.main.asyncAfter(deadline: .now() + seconds, execute: item)
+    }
+
+    private func probeConnectStep() {
+        guard probing else { return }
+        log("探测设备清单", nil, [
+            "数量": String(devices.count),
+            "设备": devices.map { "\($0.name)|\($0.target ? "FE" : "-")|\($0.samsung ? "三星" : "-")|\($0.connectable ? "可连接" : "不可连接")" }
+                .joined(separator: "; ")
+        ])
+        guard link == .idle else { return }
+        var candidate = devices.first { $0.target && $0.connectable }
+        if candidate == nil {
+            outer: for service in UUIDs.probeServices {
+                for peer in central.retrieveConnectedPeripherals(withServices: [service]) where Self.matchesTarget(peer.name ?? "") {
+                    candidate = register(peer, advertisedName: peer.name, rssi: nil, samsung: true, modelMatch: true, connectable: true)
+                    break outer
+                }
+            }
+        }
+        if candidate == nil { candidate = devices.first { $0.samsung && $0.connectable } }
+        if let candidate {
+            connect(to: candidate.id, preservingSelection: true)
+        } else {
+            log("探测没有可连接的候选外设", nil)
+        }
+    }
+
+    private func finishProbe() {
+        guard probing else { return }
+        let stats = probeStats
+        let verdict: String
+        if stats.controlFound {
+            verdict = "找到可写的三星控制特征，可以尝试发送命令。"
+        } else if stats.connected {
+            verdict = stats.services.isEmpty
+                ? "BLE 已连接，但没有发现任何服务。"
+                : "BLE 已连接，但没有三星控制服务（A7A473E9 / A7A48311），耳机不通过 BLE 接受控制命令。"
+        } else if stats.connectAttempts > 0 {
+            verdict = "已尝试 BLE 连接但没有成功。最后错误：\(stats.lastError ?? "无回调，连接超时")"
+        } else if stats.samsungAdvertisements > 0 && stats.connectableSamsung == 0 {
+            verdict = "只收到不可连接的三星广播，iOS 无法与耳机建立 BLE 连接，BLE 路径不可行。"
+        } else if stats.samsungAdvertisements == 0 {
+            verdict = "没有收到三星广播。请打开充电盒、让耳机靠近 iPhone 后重试。"
+        } else {
+            verdict = "没有可连接的候选外设。"
+        }
+        log("控制通道探测结论", selectedID, [
+            "结论": verdict,
+            "系统已连接外设数": String(stats.retrievedPeers),
+            "三星广播数": String(stats.samsungAdvertisements),
+            "可连接的三星广播数": String(stats.connectableSamsung),
+            "系统连接事件数": String(stats.connectionEvents),
+            "连接尝试次数": String(stats.connectAttempts),
+            "BLE 已连接": stats.connected ? "是" : "否",
+            "服务": stats.services.joined(separator: ", "),
+            "找到控制特征": stats.controlFound ? "是" : "否",
+            "通知特征数": String(stats.notifyCharacteristics),
+            "收到通知数": String(stats.notificationsReceived)
+        ])
+        probing = false
+        status = verdict
+    }
+
+    /// 向耳机发只读版本查询，看它是否有任何回应。
+    func sendVersionQuery() {
+        send(.versionQuery())
+    }
+
     var canControl: Bool {
         link == .connected && trustedTarget &&
-            !reading && control != nil && pendingSound == nil
+            !reading && control != nil && pendingCommand == nil
+    }
+
+    /// 控制不可用时，界面上显示的具体原因。
+    var controlUnavailableReason: String {
+        if state != .poweredOn { return radioStatus }
+        if probing { return "正在探测控制通道，请稍候。" }
+        if reading { return "正在读取耳机的数据服务。" }
+        if link == .connecting { return "正在建立 BLE 连接。" }
+        if link == .idle {
+            return lastBroadcast != nil
+                ? "耳机只发出不可连接的广播，iOS 无法与它建立数据连接，只能读取电量。"
+                : "还没有找到耳机的数据连接。打开充电盒，点「检测控制通道」。"
+        }
+        if control == nil { return "已连接，但耳机没有提供可写入的三星控制特征。" }
+        return "控制通道暂时忙碌。"
     }
 
     private func resetControl() {
         control = nil
-        pendingSound = nil
+        pendingCommand = nil
+        pendingUpdate = nil
         controlMessage = nil
+        notifying.removeAll()
     }
 
-    func send(_ command: Sound) {
-        guard canControl, let active, let control, active.state == .connected else { return }
+    /// 发送一条设置。写入成功后才调用 `update` 更新“上次发送的值”。
+    @discardableResult
+    func send(_ command: BudsCommand, update: ((inout ControlSettings) -> Void)? = nil) -> Bool {
+        guard canControl, let active, let control, active.state == .connected else {
+            log("控制命令被拒绝", selectedID, [
+                "操作": command.name, "原因": controlUnavailableReason,
+                "连接": link.title, "已识别 FE": trustedTarget ? "是" : "否",
+                "控制特征": control == nil ? "无" : "有"
+            ])
+            controlMessage = controlUnavailableReason
+            return false
+        }
         let response = control.properties.contains(.write)
         guard response || active.canSendWriteWithoutResponse else {
             controlMessage = "蓝牙繁忙，请稍后再试。"
-            return
+            log("控制命令被拒绝", active.identifier, ["操作": command.name, "原因": "写入队列已满"])
+            return false
         }
+        log("发送控制命令", active.identifier, [
+            "操作": command.name, "帧": command.hex, "写入方式": response ? "withResponse" : "withoutResponse",
+            "特征属性": DiagnosticValue.properties(control.properties)
+        ])
         if response {
-            pendingSound = command
+            pendingCommand = command
+            pendingUpdate = update
             DispatchQueue.main.asyncAfter(deadline: .now() + 8) { [weak self, weak control] in
-                guard let self, let control, self.control === control, self.pendingSound == command else { return }
-                self.log("控制写入超时", self.selectedID)
+                guard let self, let control, self.control === control, self.pendingCommand == command else { return }
+                self.log("控制写入超时", self.selectedID, ["操作": command.name])
                 self.disconnect()
                 self.resetControl()
             }
+            controlMessage = "正在发送「\(command.name)」…"
+            active.writeValue(command.frame, for: control, type: .withResponse)
+        } else {
+            active.writeValue(command.frame, for: control, type: .withoutResponse)
+            if let update { update(&settings) }
+            controlMessage = "已发送「\(command.name)」。耳机不会回报状态，请以听感为准。"
         }
-        controlMessage = response ? "正在发送\(command.rawValue)…" : "已发送\(command.rawValue)，耳机未回报模式。"
-        log("发送声音控制", active.identifier, ["操作": command.rawValue, "帧": BudsFrame.hex(command.frame)])
-        active.writeValue(command.frame, for: control, type: response ? .withResponse : .withoutResponse)
+        return true
     }
 
     private var central: CBCentralManager!
@@ -190,6 +373,7 @@ final class BluetoothMonitor: NSObject, ObservableObject {
             levels[.chargingCase] = previous.box
         }
         central = CBCentralManager(delegate: self, queue: .main)
+        log("应用启动", nil, environmentFields())
     }
 
     var radioStatus: String {
@@ -205,7 +389,7 @@ final class BluetoothMonitor: NSObject, ObservableObject {
     }
 
     func refresh() {
-        guard state == .poweredOn, !reading, pendingSound == nil else { return }
+        guard state == .poweredOn, !reading, pendingCommand == nil else { return }
         updateAudioRoute()
         scheduleRefresh()
         broadcastLevels = [:]
@@ -260,8 +444,14 @@ final class BluetoothMonitor: NSObject, ObservableObject {
         peripheral.delegate = self
         link = .connecting
         status = "正在连接耳机的数据服务。"
-        log("连接请求", id, ["名称": candidate.name])
-        central.connect(peripheral)
+        log("连接请求", id, [
+            "名称": candidate.name, "传输桥接": "开启",
+            "系统连接状态": String(describing: peripheral.state.rawValue),
+            "可连接广播": candidate.connectable ? "是" : "否"
+        ])
+        probeStats.connectAttempts += 1
+        // 传输桥接让 iOS 把同一设备的经典蓝牙和 BLE 当作一个设备，可能暴露经典蓝牙一侧的 GATT。
+        central.connect(peripheral, options: [CBConnectPeripheralOptionEnableTransportBridgingKey: true])
         let deadline = DispatchWorkItem { [weak self] in
             guard let self, self.active?.identifier == id, self.link == .connecting else { return }
             self.log("连接超时", id)
@@ -457,6 +647,7 @@ final class BluetoothMonitor: NSObject, ObservableObject {
             }
         }
         if !current.isEmpty, levels != current { levels = current }
+        if !current.isEmpty { syncLiveActivity() }
         if !sources.isEmpty, batterySource != sources { batterySource = sources }
     }
 
@@ -475,7 +666,8 @@ final class BluetoothMonitor: NSObject, ObservableObject {
         link = .idle
         suppressAutomaticConnection = true
         if let error {
-            log("连接结束", peripheral.identifier, ["错误": error.localizedDescription])
+            probeStats.lastError = DiagnosticValue.error(error)
+            log("连接结束", peripheral.identifier, ["错误": DiagnosticValue.error(error)])
         } else {
             log("连接结束", peripheral.identifier)
         }
@@ -485,13 +677,45 @@ final class BluetoothMonitor: NSObject, ObservableObject {
     }
 
     private func log(_ event: String, _ device: UUID?, _ fields: [String: String] = [:]) {
-        events.append(DiagnosticEvent(event: event, device: device, fields: fields))
+        let entry = DiagnosticEvent(event: event, device: device, fields: fields)
+        events.append(entry)
         if events.count > 750 { events.removeFirst(events.count - 750) }
+        if let line = DiagnosticEvent.line(entry) { DiagnosticLogFile.shared.append(line) }
+    }
+
+    var liveActivityAllowed: Bool { liveActivity.available }
+
+    private func syncLiveActivity(force: Bool = false) {
+        liveActivity.sync(enabled: liveActivityEnabled, left: levels[.left], right: levels[.right],
+                          box: levels[.chargingCase], force: force) { [weak self] message in
+            self?.log("实时活动", nil, ["信息": message])
+        }
     }
 
     func clearEvents() {
         events.removeAll()
         advertisements.removeAll()
+        DiagnosticLogFile.shared.clear()
+    }
+
+    /// 导出内容：开头是环境信息，之后是磁盘上保存的全部记录（包含此前运行的）。
+    func exportData() -> Data {
+        let header = DiagnosticEvent(event: "导出信息", device: nil, fields: environmentFields())
+        var data = DiagnosticEvent.line(header) ?? Data()
+        data.append(DiagnosticLogFile.shared.read())
+        return data
+    }
+
+    private func environmentFields() -> [String: String] {
+        var fields = DeviceInfo.summary
+        fields["蓝牙状态"] = radioStatus
+        fields["已选耳机"] = selectedID?.uuidString ?? "无"
+        fields["音频输出"] = AVAudioSession.sharedInstance().currentRoute.outputs
+            .map { "\($0.portName)(\($0.portType.rawValue))" }.joined(separator: ", ")
+        fields["已识别电量"] = levels.isEmpty ? "无" : levels.map { "\($0.key.rawValue)=\($0.value)" }.sorted().joined(separator: ", ")
+        fields["BLE 连接"] = link.title
+        fields["控制特征"] = control == nil ? "无" : "有"
+        return fields
     }
 }
 
@@ -544,6 +768,10 @@ extension BluetoothMonitor: CBCentralManagerDelegate {
             vendorPeers = vendorPeers.filter { Date().timeIntervalSince($0.value.seen) < 30 }
             vendorPeers[peripheral.identifier] = (peripheral, Date())
         }
+        if candidate.target || candidate.samsung {
+            probeStats.samsungAdvertisements += 1
+            if candidate.connectable { probeStats.connectableSamsung += 1 }
+        }
         connectAutomatically()
         let decodedFields = manufacturer.map { receiveBattery($0, from: candidate) } ?? [:]
 
@@ -569,12 +797,28 @@ extension BluetoothMonitor: CBCentralManagerDelegate {
         }
         connectionDeadline?.cancel()
         link = .connected
+        probeStats.connected = true
         log("BLE 已连接", peripheral.identifier)
         inspect(peripheral)
     }
 
     func centralManager(_ central: CBCentralManager, didFailToConnect peripheral: CBPeripheral, error: Error?) {
         finishConnection(peripheral, error: error)
+    }
+
+    /// 由 `registerForConnectionEvents` 触发：系统层面（含经典蓝牙桥接）有匹配服务的设备连上或断开。
+    func centralManager(_ central: CBCentralManager, connectionEventDidOccur event: CBConnectionEvent,
+                        for peripheral: CBPeripheral) {
+        probeStats.connectionEvents += 1
+        log("系统连接事件", peripheral.identifier, [
+            "事件": event == .peerConnected ? "已连接" : "已断开",
+            "名称": peripheral.name ?? "未命名",
+            "系统连接状态": String(peripheral.state.rawValue)
+        ])
+        guard event == .peerConnected else { return }
+        let candidate = register(peripheral, advertisedName: peripheral.name, rssi: nil, samsung: true,
+                                 modelMatch: nil, connectable: true)
+        if probing, link == .idle, candidate.target { connect(to: peripheral.identifier, preservingSelection: true) }
     }
 
     func centralManager(_ central: CBCentralManager, didDisconnectPeripheral peripheral: CBPeripheral, error: Error?) {
@@ -584,19 +828,33 @@ extension BluetoothMonitor: CBCentralManagerDelegate {
 
 extension BluetoothMonitor: CBPeripheralDelegate {
     func peripheral(_ peripheral: CBPeripheral, didWriteValueFor characteristic: CBCharacteristic, error: Error?) {
-        guard active === peripheral, characteristic === control, let command = pendingSound else { return }
-        pendingSound = nil
-        controlMessage = error == nil ? "\(command.rawValue)已写入，耳机未回报模式。" : "写入失败，请重新检测控制通道。"
-        log("声音控制写入结果", peripheral.identifier, ["操作": command.rawValue, "结果": error?.localizedDescription ?? "写入成功"])
+        guard active === peripheral, characteristic === control, let command = pendingCommand else { return }
+        let update = pendingUpdate
+        pendingCommand = nil
+        pendingUpdate = nil
+        if error == nil, let update { update(&settings) }
+        controlMessage = error == nil
+            ? "「\(command.name)」已写入。耳机不会回报状态，请以听感为准。"
+            : "「\(command.name)」写入失败，请导出诊断记录。"
+        log("控制写入结果", peripheral.identifier, [
+            "操作": command.name, "帧": command.hex,
+            "结果": error.map(DiagnosticValue.error) ?? "写入成功"
+        ])
     }
 
     func peripheral(_ peripheral: CBPeripheral, didDiscoverServices error: Error?) {
         guard active?.identifier == peripheral.identifier, reading else { return }
         if let error {
-            log("服务发现失败", peripheral.identifier, ["错误": error.localizedDescription])
+            probeStats.lastError = DiagnosticValue.error(error)
+            log("服务发现失败", peripheral.identifier, ["错误": DiagnosticValue.error(error)])
             finishRead()
             return
         }
+        probeStats.services = (peripheral.services ?? []).map { $0.uuid.uuidString }
+        log("服务清单", peripheral.identifier, [
+            "数量": String(peripheral.services?.count ?? 0),
+            "服务": probeStats.services.joined(separator: ", ")
+        ])
 
         for (index, service) in (peripheral.services ?? []).enumerated() {
             let key = ObjectIdentifier(service)
@@ -622,14 +880,23 @@ extension BluetoothMonitor: CBPeripheralDelegate {
             let label = "\(serviceLabel) / \(characteristic.uuid.uuidString) #\(index + 1)"
             characteristicLabels[key] = label
             log("GATT 特征", peripheral.identifier, [
-                "特征": label, "属性位掩码": String(format: "0x%02llX", UInt64(characteristic.properties.rawValue))
+                "特征": label, "属性位掩码": String(format: "0x%02llX", UInt64(characteristic.properties.rawValue)),
+                "属性": DiagnosticValue.properties(characteristic.properties)
             ])
 
             let isBattery = service.uuid == UUIDs.battery && characteristic.uuid == UUIDs.level
             if service.uuid == UUIDs.samsung, characteristic.uuid == UUIDs.control,
                characteristic.properties.contains(.write) || characteristic.properties.contains(.writeWithoutResponse) {
                 control = characteristic
-                log("发现可写声音控制通道", peripheral.identifier)
+                probeStats.controlFound = true
+                log("发现可写控制通道", peripheral.identifier, ["特征": label])
+            }
+            if service.uuid == UUIDs.samsung,
+               characteristic.properties.contains(.notify) || characteristic.properties.contains(.indicate) {
+                notifying.insert(key)
+                probeStats.notifyCharacteristics += 1
+                log("订阅三星通知特征", peripheral.identifier, ["特征": label])
+                peripheral.setNotifyValue(true, for: characteristic)
             }
             let isModel = service.uuid == UUIDs.information && characteristic.uuid == UUIDs.model
             let isFirmware = service.uuid == UUIDs.information && characteristic.uuid == UUIDs.firmware
@@ -663,8 +930,28 @@ extension BluetoothMonitor: CBPeripheralDelegate {
         finishReadIfReady()
     }
 
+    func peripheral(_ peripheral: CBPeripheral, didUpdateNotificationStateFor characteristic: CBCharacteristic, error: Error?) {
+        log("通知订阅结果", peripheral.identifier, [
+            "特征": characteristicLabels[ObjectIdentifier(characteristic)] ?? characteristic.uuid.uuidString,
+            "通知已开启": characteristic.isNotifying ? "是" : "否",
+            "错误": error.map(DiagnosticValue.error) ?? "无"
+        ])
+    }
+
     func peripheral(_ peripheral: CBPeripheral, didUpdateValueFor characteristic: CBCharacteristic, error: Error?) {
         let key = ObjectIdentifier(characteristic)
+        if notifying.contains(key), active?.identifier == peripheral.identifier {
+            let data = characteristic.value ?? Data()
+            let frame = FrameCodec.decode(data)
+            probeStats.notificationsReceived += 1
+            log("收到三星通知", peripheral.identifier, [
+                "原始值": DiagnosticValue.display(data),
+                "消息 ID": frame.map { String(format: "0x%02X", $0.id) } ?? "无法解析为完整帧",
+                "负载": frame.map(\.hex) ?? "",
+                "错误": error.map(DiagnosticValue.error) ?? "无"
+            ])
+            return
+        }
         guard active?.identifier == peripheral.identifier, reading, pendingReads.remove(key) != nil else { return }
         let label = characteristicLabels[key] ?? characteristic.uuid.uuidString
         if let error {

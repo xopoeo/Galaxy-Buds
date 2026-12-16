@@ -152,10 +152,28 @@ precondition(BatteryDescription.identifiedLevels([(.left, 5), (.left, 22), (.mai
 precondition(AdvertisementDecoder.identity(localName: "XExU", peripheralName: nil, manufacturer: nil).model == .unknown)
 precondition(BudsModel.detect(modelNumber: "SM-R420").id != "budsfe")
 
-precondition(hex(Sound.off.frame) == "FD 04 00 78 00 F0 81 DD")
-precondition(hex(Sound.anc.frame) == "FD 04 00 78 01 D1 91 DD")
-precondition(hex(Sound.ambient.frame) == "FD 04 00 78 02 B2 A1 DD")
-for command in Sound.allCases {
-    precondition(FrameCodec.decode(command.frame) != nil)
+precondition(hex(BudsCommand.noise(.off).frame) == "FD 04 00 78 00 F0 81 DD")
+precondition(hex(BudsCommand.noise(.anc).frame) == "FD 04 00 78 01 D1 91 DD")
+precondition(hex(BudsCommand.noise(.ambient).frame) == "FD 04 00 78 02 B2 A1 DD")
+let allCommands: [BudsCommand] = [
+    .noise(.off), .noise(.anc), .noise(.ambient), .ancLevel(0), .ancLevel(1), .ambientLevel(0), .ambientLevel(2),
+    .equalizer(0), .equalizer(5), .balance(0), .balance(32), .sidetone(true), .gamingMode(false), .ancOneEarbud(true),
+    .pauseMediaOnRemove(true), .inEarCalls(true), .seamless(true), .edgeVolume(true), .find(true), .find(false),
+    .versionQuery(), .touchHoldNoiseModes([.anc, .ambient])
+]
+for command in allCommands {
+    let decoded = FrameCodec.decode(command.frame)
+    precondition(decoded?.id == command.id && decoded?.payload == command.payload)
 }
+// 取值会被限制在耳机接受的范围内。
+precondition(BudsCommand.ancLevel(9).payload == Data([1]))
+precondition(BudsCommand.ambientLevel(-3).payload == Data([0]))
+precondition(BudsCommand.equalizer(99).payload == Data([5]))
+precondition(BudsCommand.balance(99).payload == Data([32]))
+// 两个设置在耳机内部是反向保存的。
+precondition(BudsCommand.inEarCalls(true).payload == Data([0]))
+precondition(BudsCommand.seamless(false).payload == Data([1]))
+precondition(BudsCommand.touchHoldNoiseModes([.anc, .ambient]).payload == Data([0x09, 0x09]))
+precondition(BudsCommand.equalizerPresets.count == 6)
+precondition(BudsModel.detect(modelNumber: "SM-R400").touchHoldNoiseModePairs.count == BudsCommand.holdPairTitles.count)
 print("广播、GATT 电量和声音控制帧测试通过")

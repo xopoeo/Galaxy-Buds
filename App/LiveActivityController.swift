@@ -1,0 +1,55 @@
+import ActivityKit
+import Foundation
+
+/// 管理电量实时活动。只在电量变化或超过 15 分钟没更新时才推送，减少耗电。
+final class LiveActivityController {
+    private var lastState: BatteryActivityAttributes.ContentState?
+    private var lastUpdate = Date.distantPast
+
+    var available: Bool { ActivityAuthorizationInfo().areActivitiesEnabled }
+
+    func sync(enabled: Bool, left: Int?, right: Int?, box: Int?, force: Bool = false,
+              log: @escaping (String) -> Void) {
+        guard enabled else {
+            end(log: log)
+            return
+        }
+        guard left != nil || right != nil || box != nil else { return }
+
+        let now = Date()
+        if !force, let lastState, lastState.left == left, lastState.right == right, lastState.box == box,
+           now.timeIntervalSince(lastUpdate) < 900 { return }
+
+        let state = BatteryActivityAttributes.ContentState(left: left, right: right, box: box, date: now)
+        let content = ActivityContent(state: state, staleDate: now.addingTimeInterval(3600))
+        lastState = state
+        lastUpdate = now
+
+        if let existing = Activity<BatteryActivityAttributes>.activities.first {
+            Task { await existing.update(content) }
+            log("已更新")
+            return
+        }
+        guard available else {
+            log("系统未允许实时活动：请在 iPhone 设置中打开本应用的「实时活动」")
+            return
+        }
+        do {
+            _ = try Activity.request(attributes: BatteryActivityAttributes(name: "Galaxy Buds FE"),
+                                     content: content, pushType: nil)
+            log("已启动")
+        } catch {
+            log("启动失败：\(error.localizedDescription)")
+        }
+    }
+
+    func end(log: @escaping (String) -> Void) {
+        let activities = Activity<BatteryActivityAttributes>.activities
+        lastState = nil
+        guard !activities.isEmpty else { return }
+        for activity in activities {
+            Task { await activity.end(nil, dismissalPolicy: .immediate) }
+        }
+        log("已结束")
+    }
+}

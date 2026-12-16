@@ -1,0 +1,220 @@
+import SwiftUI
+
+// MARK: 按钮
+
+struct PillButtonStyle: ButtonStyle {
+    var prominent = false
+
+    func makeBody(configuration: Configuration) -> some View {
+        PillLabel(label: configuration.label, prominent: prominent, pressed: configuration.isPressed)
+    }
+
+    private struct PillLabel<Label: View>: View {
+        let label: Label
+        let prominent: Bool
+        let pressed: Bool
+        @Environment(\.isEnabled) private var enabled
+
+        var body: some View {
+            label
+                .font(.subheadline.weight(.semibold))
+                .foregroundStyle(.white)
+                .padding(.horizontal, 16).padding(.vertical, 10)
+                .background(prominent ? AnyShapeStyle(Theme.gradient) : AnyShapeStyle(Color.white.opacity(0.12)), in: Capsule())
+                .opacity(enabled ? (pressed ? 0.7 : 1) : 0.4)
+        }
+    }
+}
+
+// MARK: 电量环
+
+struct BatteryRing: View {
+    let title: String
+    let symbol: String
+    let value: Int?
+    var source: String?
+
+    var body: some View {
+        VStack(spacing: 10) {
+            ZStack {
+                Circle().stroke(Color.white.opacity(0.10), lineWidth: 8)
+                if let value {
+                    Circle()
+                        .trim(from: 0, to: max(0.02, CGFloat(value) / 100))
+                        .stroke(Theme.batteryColor(value).gradient, style: StrokeStyle(lineWidth: 8, lineCap: .round))
+                        .rotationEffect(.degrees(-90))
+                        .animation(.smooth, value: value)
+                }
+                VStack(spacing: 2) {
+                    Image(systemName: symbol).font(.footnote).foregroundStyle(.secondary)
+                    Text(value.map { "\($0)%" } ?? "--")
+                        .font(.title3.bold()).monospacedDigit()
+                        .contentTransition(.numericText())
+                }
+            }
+            .aspectRatio(1, contentMode: .fit)
+            .frame(maxWidth: 104)
+            VStack(spacing: 2) {
+                Text(title).font(.subheadline.weight(.medium))
+                Text(value == nil ? "暂不可用" : (source ?? " "))
+                    .font(.caption2).foregroundStyle(.secondary)
+            }
+        }
+        .frame(maxWidth: .infinity)
+        .accessibilityElement(children: .combine)
+    }
+}
+
+// MARK: 状态胶囊
+
+struct StatusPill: View {
+    let text: String
+    var color: Color = Theme.accent2
+    var busy = false
+
+    var body: some View {
+        HStack(spacing: 6) {
+            if busy {
+                ProgressView().controlSize(.mini)
+            } else {
+                Circle().fill(color).frame(width: 7, height: 7)
+            }
+            Text(text).font(.footnote.weight(.medium)).lineLimit(1)
+        }
+        .padding(.horizontal, 12).padding(.vertical, 6)
+        .background(Color.white.opacity(0.08), in: Capsule())
+    }
+}
+
+// MARK: 选项
+
+/// 带图标的大块选项，用于噪声模式和均衡器预设。
+struct OptionTile: View {
+    let title: String
+    let symbol: String
+    let selected: Bool
+    let action: () -> Void
+
+    var body: some View {
+        Button(action: action) {
+            VStack(spacing: 8) {
+                Image(systemName: symbol).font(.title2)
+                Text(title).font(.subheadline.weight(.semibold)).lineLimit(1).minimumScaleFactor(0.8)
+            }
+            .foregroundStyle(selected ? Color.white : Color.primary)
+            .frame(maxWidth: .infinity, minHeight: 78)
+            .background {
+                RoundedRectangle(cornerRadius: 20, style: .continuous)
+                    .fill(selected ? AnyShapeStyle(Theme.gradient) : AnyShapeStyle(Color.white.opacity(0.07)))
+            }
+            .overlay {
+                RoundedRectangle(cornerRadius: 20, style: .continuous)
+                    .stroke(Color.white.opacity(selected ? 0 : 0.08), lineWidth: 1)
+            }
+        }
+        .buttonStyle(.plain)
+        .accessibilityAddTraits(selected ? .isSelected : [])
+    }
+}
+
+/// 一行内的几个分段选项（强度等）。
+struct ChoiceBar: View {
+    let title: String
+    let options: [String]
+    let selection: Int
+    let action: (Int) -> Void
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            Text(title).font(.subheadline).foregroundStyle(.secondary)
+            HStack(spacing: 6) {
+                ForEach(options.indices, id: \.self) { index in
+                    Button { action(index) } label: {
+                        Text(options[index])
+                            .font(.subheadline.weight(.semibold))
+                            .foregroundStyle(selection == index ? Color.white : Color.primary)
+                            .frame(maxWidth: .infinity, minHeight: 40)
+                            .background {
+                                Capsule().fill(selection == index ? AnyShapeStyle(Theme.gradient) : AnyShapeStyle(Color.white.opacity(0.08)))
+                            }
+                    }
+                    .buttonStyle(.plain)
+                }
+            }
+        }
+    }
+}
+
+// MARK: 开关行
+
+struct ToggleRow: View {
+    let title: String
+    var subtitle: String?
+    let symbol: String
+    @Binding var isOn: Bool
+
+    var body: some View {
+        HStack(spacing: 14) {
+            Image(systemName: symbol)
+                .font(.body.weight(.semibold))
+                .foregroundStyle(Theme.accent2)
+                .frame(width: 34, height: 34)
+                .background(Color.white.opacity(0.08), in: RoundedRectangle(cornerRadius: 10, style: .continuous))
+            VStack(alignment: .leading, spacing: 2) {
+                Text(title).font(.body)
+                if let subtitle {
+                    Text(subtitle).font(.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+                }
+            }
+            Spacer(minLength: 8)
+            Toggle(title, isOn: $isOn).labelsHidden().tint(Theme.accent)
+        }
+        .padding(.vertical, 4)
+    }
+}
+
+struct SectionTitle: View {
+    let text: String
+    var body: some View {
+        Text(text).font(.footnote.weight(.semibold)).foregroundStyle(.secondary)
+            .textCase(nil).padding(.horizontal, 6)
+            .frame(maxWidth: .infinity, alignment: .leading)
+    }
+}
+
+// MARK: 控制状态卡片
+
+/// 显示控制通道是否可用，以及不可用的具体原因。所有需要发送命令的页面都放一张。
+struct ControlStatusCard: View {
+    @ObservedObject var bluetooth: BluetoothMonitor
+
+    var body: some View {
+        if bluetooth.canControl {
+            HStack(spacing: 10) {
+                Image(systemName: "checkmark.seal.fill").foregroundStyle(Theme.good)
+                Text(bluetooth.controlMessage ?? "控制通道已就绪。耳机不会回报状态，界面显示的是上次发送的值。")
+                    .font(.footnote).foregroundStyle(.secondary)
+            }.card(padding: 14)
+        } else {
+            VStack(alignment: .leading, spacing: 12) {
+                Label("控制暂不可用", systemImage: "lock.fill")
+                    .font(.headline).foregroundStyle(Theme.warning)
+                Text(bluetooth.controlMessage ?? bluetooth.controlUnavailableReason)
+                    .font(.footnote).foregroundStyle(.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
+                HStack {
+                    Button {
+                        bluetooth.probeControlChannel()
+                    } label: {
+                        HStack(spacing: 6) {
+                            if bluetooth.probing { ProgressView().controlSize(.small).tint(.white) }
+                            Text(bluetooth.probing ? "探测中…" : "检测控制通道")
+                        }
+                    }
+                    .buttonStyle(PillButtonStyle(prominent: true))
+                    .disabled(bluetooth.state != .poweredOn || bluetooth.probing || bluetooth.reading)
+                }
+            }.card()
+        }
+    }
+}

@@ -18,50 +18,116 @@ struct Provider: TimelineProvider {
     }
 }
 
+enum WidgetPalette {
+    static let accent = Color(red: 0.45, green: 0.52, blue: 1.0)
+    static let accent2 = Color(red: 0.25, green: 0.82, blue: 0.95)
+
+    static func battery(_ value: Int?) -> Color {
+        guard let value else { return .gray }
+        if value < 8 { return Color(red: 1.0, green: 0.38, blue: 0.40) }
+        if value < 15 { return Color(red: 1.0, green: 0.68, blue: 0.28) }
+        return Color(red: 0.32, green: 0.88, blue: 0.62)
+    }
+}
+
+/// 小号电量环：中间是百分比，下面是名称。
+struct MiniRing: View {
+    let title: String
+    let value: Int?
+    var line: CGFloat = 6
+
+    var body: some View {
+        VStack(spacing: 5) {
+            ZStack {
+                Circle().stroke(Color.white.opacity(0.14), lineWidth: line)
+                if let value {
+                    Circle().trim(from: 0, to: max(0.02, CGFloat(value) / 100))
+                        .stroke(WidgetPalette.battery(value), style: StrokeStyle(lineWidth: line, lineCap: .round))
+                        .rotationEffect(.degrees(-90))
+                }
+                Text(value.map { "\($0)" } ?? "--")
+                    .font(.system(.callout, design: .rounded).weight(.bold)).monospacedDigit()
+                    .minimumScaleFactor(0.6).lineLimit(1)
+            }
+            .aspectRatio(1, contentMode: .fit)
+            Text(title).font(.caption2.weight(.medium)).foregroundStyle(.white.opacity(0.75))
+        }
+    }
+}
+
 struct WidgetView: View {
     let reading: Reading?
     @Environment(\.widgetFamily) var family
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 5) {
-            Label("Buds FE", systemImage: "earbuds").font(.headline)
-            Spacer(minLength: 1)
-            let layout = family == .systemSmall ? AnyLayout(VStackLayout(spacing: 3)) : AnyLayout(HStackLayout(spacing: 12))
-            layout {
-                row("左耳", reading?.left)
-                row("右耳", reading?.right)
-                row("充电盒", reading?.box)
-            }
-            Spacer(minLength: 1)
-            if let reading {
-                HStack(spacing: 3) {
-                    Text("上次读取")
-                    Text(reading.date, style: .relative)
-                    Text("前")
-                }.font(.caption2).foregroundStyle(.secondary)
-            } else {
-                Text(Reading.defaults == nil ? "电量共享不可用" : "打开 Galaxy Buds 刷新").font(.caption2)
-            }
-        }
-        .containerBackground(for: .widget) {
-            LinearGradient(colors: [.teal.opacity(0.22), .indigo.opacity(0.12)], startPoint: .topLeading, endPoint: .bottomTrailing)
+        switch family {
+        case .accessoryRectangular:
+            lockScreen
+        default:
+            home
         }
     }
 
-    func row(_ title: String, _ value: Int?) -> some View {
-        let small = family == .systemSmall
-        let layout = small ? AnyLayout(HStackLayout()) : AnyLayout(VStackLayout())
-        return layout {
-            Text(title).font(.caption)
-            if small { Spacer(minLength: 1) }
-            Text(value.map { "\($0)%" } ?? "暂不可用")
-                .font(small || value == nil ? .caption.bold() : .title2.bold())
-                .monospacedDigit().lineLimit(1).minimumScaleFactor(0.65)
-        }.frame(maxWidth: .infinity)
+    private var home: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            HStack(spacing: 5) {
+                Image(systemName: "earbuds").font(.caption.weight(.semibold)).foregroundStyle(WidgetPalette.accent2)
+                Text("Buds FE").font(.caption.weight(.semibold))
+                Spacer(minLength: 0)
+                if let reading {
+                    Text(reading.date, style: .time).font(.caption2).foregroundStyle(.white.opacity(0.6))
+                }
+            }
+            if reading == nil {
+                Spacer(minLength: 0)
+                Text(Reading.defaults == nil ? "电量共享不可用" : "打开应用刷新电量")
+                    .font(.footnote).foregroundStyle(.white.opacity(0.75))
+                Spacer(minLength: 0)
+            } else {
+                HStack(spacing: family == .systemSmall ? 10 : 18) {
+                    MiniRing(title: "左耳", value: reading?.left)
+                    MiniRing(title: "右耳", value: reading?.right)
+                    if family != .systemSmall {
+                        MiniRing(title: "充电盒", value: reading?.box)
+                    }
+                }
+                if family == .systemSmall {
+                    HStack(spacing: 4) {
+                        Image(systemName: "earbuds.case").font(.caption2)
+                        Text(reading?.box.map { "\($0)%" } ?? "--").font(.caption2.weight(.semibold)).monospacedDigit()
+                    }.foregroundStyle(.white.opacity(0.75))
+                }
+            }
+        }
+        .foregroundStyle(.white)
+        .containerBackground(for: .widget) {
+            ZStack {
+                LinearGradient(colors: [Color(red: 0.10, green: 0.11, blue: 0.28), Color(red: 0.03, green: 0.03, blue: 0.10)],
+                               startPoint: .topLeading, endPoint: .bottomTrailing)
+                Circle().fill(WidgetPalette.accent.opacity(0.30)).frame(width: 160).blur(radius: 40).offset(x: -60, y: -60)
+            }
+        }
+    }
+
+    private var lockScreen: some View {
+        VStack(alignment: .leading, spacing: 2) {
+            Label("Buds FE", systemImage: "earbuds").font(.caption.weight(.semibold))
+            Text("左 \(reading?.left.map { "\($0)%" } ?? "--")  右 \(reading?.right.map { "\($0)%" } ?? "--")")
+                .font(.footnote.weight(.semibold)).monospacedDigit()
+            Text("盒 \(reading?.box.map { "\($0)%" } ?? "--")").font(.caption2).monospacedDigit()
+        }
+        .containerBackground(.fill.tertiary, for: .widget)
     }
 }
 
 @main
+struct BudsWidgets: WidgetBundle {
+    var body: some Widget {
+        BudsWidget()
+        BudsLiveActivity()
+    }
+}
+
 struct BudsWidget: Widget {
     var body: some WidgetConfiguration {
         StaticConfiguration(kind: "BudsBattery", provider: Provider()) { entry in
@@ -69,6 +135,6 @@ struct BudsWidget: Widget {
         }
         .configurationDisplayName("耳机电量")
         .description("查看最近读取的双耳和充电盒电量。")
-        .supportedFamilies([.systemSmall, .systemMedium])
+        .supportedFamilies([.systemSmall, .systemMedium, .accessoryRectangular])
     }
 }
