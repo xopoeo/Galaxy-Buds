@@ -28,11 +28,14 @@ struct AppBackground: View {
         ZStack {
             LinearGradient(colors: [Color(red: 0.06, green: 0.07, blue: 0.17), Color(red: 0.02, green: 0.02, blue: 0.07)],
                            startPoint: .top, endPoint: .bottom)
-            Circle().fill(Theme.accent.opacity(0.30)).frame(width: 340, height: 340)
-                .blur(radius: 90).offset(x: -120, y: -260)
-            Circle().fill(Theme.accent2.opacity(0.16)).frame(width: 300, height: 300)
-                .blur(radius: 90).offset(x: 150, y: -120)
-        }.ignoresSafeArea()
+            // 用径向渐变代替模糊圆，滚动时不需要实时计算模糊。
+            RadialGradient(colors: [Theme.accent.opacity(0.32), .clear], center: .center, startRadius: 0, endRadius: 260)
+                .frame(width: 520, height: 520).offset(x: -120, y: -260)
+            RadialGradient(colors: [Theme.accent2.opacity(0.18), .clear], center: .center, startRadius: 0, endRadius: 230)
+                .frame(width: 460, height: 460).offset(x: 150, y: -120)
+        }
+        .drawingGroup()
+        .ignoresSafeArea()
     }
 }
 

@@ -55,8 +55,10 @@ final class DiagnosticLogFile {
         url = base.appendingPathComponent("diagnostics.ndjson")
     }
 
-    func append(_ data: Data) {
+    /// 编码和写盘都在后台队列完成，不占用主线程。
+    func append(_ event: DiagnosticEvent) {
         queue.async { [url, limit] in
+            guard let data = DiagnosticEvent.line(event) else { return }
             if !FileManager.default.fileExists(atPath: url.path) {
                 FileManager.default.createFile(atPath: url.path, contents: nil)
             }

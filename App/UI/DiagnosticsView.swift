@@ -133,15 +133,15 @@ struct DiagnosticsView: View {
 
     private var eventsSection: some View {
         Section("最近记录") {
-            let broadcasts = bluetooth.events.filter { $0.event == "BLE 广播" }
-            if !broadcasts.isEmpty {
+            let broadcastCount = bluetooth.events.lazy.filter { $0.event == "BLE 广播" }.count
+            if broadcastCount > 0 {
                 NavigationLink {
-                    broadcastList(broadcasts)
+                    broadcastList(bluetooth.events.filter { $0.event == "BLE 广播" })
                 } label: {
-                    LabeledContent("BLE 广播", value: "\(broadcasts.count) 条")
+                    LabeledContent("BLE 广播", value: "\(broadcastCount) 条")
                 }
             }
-            ForEach(Array(bluetooth.events.filter { $0.event != "BLE 广播" }.suffix(30).reversed())) { event in
+            ForEach(Array(bluetooth.events.reversed().lazy.filter { $0.event != "BLE 广播" }.prefix(30))) { event in
                 NavigationLink {
                     eventDetail(event)
                 } label: {

@@ -125,6 +125,8 @@ final class BluetoothMonitor: NSObject, ObservableObject {
     }
     @Published private var control: CBCharacteristic?
     private var pendingUpdate: ((inout ControlSettings) -> Void)?
+    private var pendingEvents: [DiagnosticEvent] = []
+    private var eventFlushScheduled = false
     private var probeStats = ProbeStats()
     private var probeTimers: [DispatchWorkItem] = []
     private var notifying: Set<ObjectIdentifier> = []
@@ -753,9 +755,20 @@ final class BluetoothMonitor: NSObject, ObservableObject {
 
     private func log(_ event: String, _ device: UUID?, _ fields: [String: String] = [:]) {
         let entry = DiagnosticEvent(event: event, device: device, fields: fields)
-        events.append(entry)
+        DiagnosticLogFile.shared.append(entry)
+        // 界面上的记录合并后每 0.5 秒刷新一次，避免扫描时每条广播都重绘页面。
+        pendingEvents.append(entry)
+        guard !eventFlushScheduled else { return }
+        eventFlushScheduled = true
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.5) { [weak self] in self?.flushEvents() }
+    }
+
+    private func flushEvents() {
+        eventFlushScheduled = false
+        guard !pendingEvents.isEmpty else { return }
+        events.append(contentsOf: pendingEvents)
+        pendingEvents.removeAll()
         if events.count > 750 { events.removeFirst(events.count - 750) }
-        if let line = DiagnosticEvent.line(entry) { DiagnosticLogFile.shared.append(line) }
     }
 
     private func recordHistory(_ current: [BatteryPart: Int]) {
@@ -802,6 +815,7 @@ final class BluetoothMonitor: NSObject, ObservableObject {
     }
 
     func clearEvents() {
+        pendingEvents.removeAll()
         events.removeAll()
         advertisements.removeAll()
         DiagnosticLogFile.shared.clear()
