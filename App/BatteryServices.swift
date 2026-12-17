@@ -119,6 +119,10 @@ final class BatteryAlerts {
         }
     }
 
+    func checkContact(_ part: BatteryPart) {
+        post(title: "请检查\(part.rawValue)充电接触", body: "另一侧电量持续上升，\(part.rawValue)没有变化。请确认两耳都已放好。", id: "buds-contact")
+    }
+
     func imbalance(_ part: BatteryPart) {
         post(title: "左右耳耗电差异较大", body: "\(part.rawValue)耗电较快，可检查佩戴和通话使用情况。", id: "buds-drain")
     }

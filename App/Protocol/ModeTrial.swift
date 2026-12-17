@@ -104,7 +104,7 @@ struct ModeTrial: Codable {
     var candidates: [String] {
         let labels = Set(entries.filter { $0.event == "mark" }.map(\.mode))
         guard labels.count >= 2 else { return [] }
-        let marks = Dictionary(uniqueKeysWithValues: entries.filter { $0.event == "mark" }.map { ($0.round, $0.ms) })
+        let marks = Dictionary(entries.filter { $0.event == "mark" }.map { ($0.round, $0.ms) }, uniquingKeysWith: { first, _ in first })
         let rows = entries.filter {
             $0.delta != nil && !$0.mode.isEmpty && $0.ms - (marks[$0.round] ?? $0.ms) >= 2000
         }

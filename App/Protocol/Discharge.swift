@@ -32,7 +32,10 @@ extension BatteryHistory {
                 first = nil
                 previous = nil
             }
+            var lastSession: Date?
             for sample in samples where sample.date >= cutoff && sample.date <= now {
+                if sample.sessionStart != lastSession { finishRun() }
+                lastSession = sample.sessionStart
                 let date = calendar.startOfDay(for: sample.date)
                 if day?.day != date {
                     finishRun()

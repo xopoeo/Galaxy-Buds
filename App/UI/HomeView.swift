@@ -38,18 +38,18 @@ struct HomeView: View {
         NavigationStack {
             ScrollView {
                 VStack(spacing: 14) {
+                    if !bluetooth.audioRouted, let ear = bluetooth.caseLearning.stalled,
+                       let date = bluetooth.lastReading, Date().timeIntervalSince(date) < 900,
+                       !bluetooth.awaitingFresh, bluetooth.state == .poweredOn {
+                        Label("请检查\(ear.rawValue)是否放好。另一侧正在补电，这一侧未见上升。", systemImage: "exclamationmark.triangle")
+                            .font(.footnote).foregroundStyle(Theme.warning).card()
+                    }
                     TimelineView(.periodic(from: .now, by: 30)) { tick in
                         VStack(spacing: 14) {
-                            hero(at: tick.date)
-                            if bluetooth.audioRouted || BatteryPart.allCases.contains(where: { bluetooth.isCharging($0) }) {
-                                PowerDashboard(bluetooth: bluetooth, now: tick.date)
+                            ForEach(HomeLayout.shared.order.filter { !HomeLayout.shared.hidden.contains($0) }) { block in
+                                module(block, now: tick.date)
                             }
-                            RecentPowerChart(history: bluetooth.history, openHistory: openHistory, now: tick.date)
                         }
-                    }
-                    if bluetooth.controlsVisible {
-                        noiseCard
-                        ControlStatusCard(bluetooth: bluetooth)
                     }
                     footer
                 }
@@ -61,7 +61,27 @@ struct HomeView: View {
                 TimelineView(.periodic(from: .now, by: 30)) { _ in header }
             }
             .screen()
+            .sensoryFeedback(.success, trigger: bluetooth.awaitingFresh) { old, new in
+                old && !new && !bluetooth.levels.isEmpty
+            }
             .toolbar(.hidden, for: .navigationBar)
+        }
+    }
+
+    @ViewBuilder private func module(_ block: HomeBlock, now: Date) -> some View {
+        switch block {
+        case .levels: hero(at: now)
+        case .power:
+            if bluetooth.audioRouted || BatteryPart.allCases.contains(where: { bluetooth.isCharging($0) }) {
+                PowerDashboard(bluetooth: bluetooth, now: now)
+            }
+        case .trip: TripCard(bluetooth: bluetooth, now: now)
+        case .recent: RecentPowerChart(history: bluetooth.history, openHistory: openHistory, now: now)
+        case .controls:
+            if bluetooth.controlsVisible {
+                noiseCard
+                ControlStatusCard(bluetooth: bluetooth)
+            }
         }
     }
 
@@ -80,7 +100,7 @@ struct HomeView: View {
             Spacer()
             Button(action: bluetooth.manualRefresh) {
                 Image(systemName: "arrow.clockwise").font(.headline).frame(width: 42, height: 42)
-                    .background(Color.white.opacity(0.12), in: Circle())
+                    .background(Color.primary.opacity(0.10), in: Circle())
             }
             .buttonStyle(.plain)
             .disabled(bluetooth.state != .poweredOn || bluetooth.reading || bluetooth.link == .closing)

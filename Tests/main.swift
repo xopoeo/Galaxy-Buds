@@ -13,6 +13,15 @@ precondition(AdvertisementDecoder.identity(localName: nil, peripheralName: nil, 
 precondition(BudsModel.detect(modelNumber: "SM-R400N").id == "budsfe")
 precondition(AdvertisementDecoder.modelColorID(feFrame) == 0x014B)
 let feBattery = AdvertisementDecoder.decode(feFrame)
+precondition(feBattery?.frameHex == hex(feFrame))
+var passiveGate = PassiveBatteryGate()
+let gateStart = Date(timeIntervalSince1970: 1000)
+precondition(passiveGate.accept([80, 90, 90], at: gateStart))
+precondition(!passiveGate.accept([80, 90, 90], at: gateStart.addingTimeInterval(59)))
+precondition(passiveGate.accept([80, 90, 90], at: gateStart.addingTimeInterval(60)))
+precondition(!passiveGate.accept([80, 89, 90], at: gateStart.addingTimeInterval(60.5)))
+precondition(passiveGate.accept([80, 89, 90], at: gateStart.addingTimeInterval(61)))
+precondition(passiveGate.accept([80, 89, 90], at: gateStart))
 precondition(feBattery?.caseLevel == 78 && feBattery?.a == 100 && feBattery?.b == 100)
 var feWithoutCase = feFrame
 feWithoutCase[33] = 0x65
@@ -431,3 +440,48 @@ do {
     precondition((try? BudsBackup.read(Data("{}".utf8))) == nil)
 }
 print("Power insights and backup checks passed")
+
+do {
+    let start = Date(timeIntervalSince1970: 1700000000)
+    func row(_ minute: Int, _ l: Int, _ r: Int, _ box: Int) -> BatterySample {
+        BatterySample(date: start + Double(minute * 60), left: l, right: r, box: box)
+    }
+    let stuck = [row(0,20,30,90), row(5,26,30,87), row(10,35,30,84)]
+    precondition(CaseLearning(samples: stuck).stalled == .right)
+    precondition(CaseLearning(samples: stuck + [row(20,40,32,81)]).stalled == nil)
+    precondition(CaseLearning(samples: [stuck[0], stuck[1],row(45,35,30,84)]).stalled == nil)
+    let cycle = [row(0,10,10,90),row(5,20,20,85),row(10,30,30,80)]
+    precondition(CaseLearning(samples: cycle).refills(box: 50) == nil)
+    let cycles = CaseLearning(samples: cycle + [row(60,10,10,80),row(65,20,20,75),row(70,30,30,70)])
+    precondition(cycles.refills(box: 50) == 1)
+    let plan = TripPlan(hours: 3, levels: [.left: 75,.right: 50], rates: [.left: 25,.right: 25],
+                        charging: [.right: 50])
+    precondition(plan?.shortfall == 60 && plan?.topUp == 30)
+    precondition(TripPlan(hours: 3, levels: [.right: 90], rates: [:], charging: [:]) == nil)
+    var summary = EnduranceLog()
+    let day = DischargeDay(day: start, part: .left, seconds: 3600, drop: 20)
+    summary.merge([day])
+    summary.merge([day])
+    precondition(summary.valid && summary.days.count == 1 && EnduranceLog.hours(summary.days) == 5)
+
+    var trial = ModeTrial(started: start, os: "test", build: "1.6", model: "budsfe")
+    for i in 0..<4 {
+        let t = start + Double(i * 10)
+        trial.mark(i % 2 == 0 ? "A" : "B", at: t)
+        var data = feFrame
+        if i % 2 != 0 { data[26] ^= 4 }
+        for j in 2...4 {
+            trial.sample(data, battery: AdvertisementDecoder.decode(data), rssi: -45, connectable: false,
+                         background: false, at: t + Double(j))
+        }
+    }
+    let encoder = JSONEncoder()
+    encoder.dateEncodingStrategy = .iso8601
+    let report = try LabReport.read(encoder.encode(LabReport(trial)))
+    precondition(report.trial.frames == 12)
+    precondition(LabReport.common([report, report]) == ["39B [26] 0x04"])
+    precondition((try? LabReport.read(Data("{}".utf8))) == nil)
+    let (box, left, right) = AdvertisementDecoder.levels(from: [255, 0, 100])
+    precondition(box == nil && left == 0 && right == 100)
+}
+print("Travel, case charging, endurance and lab checks passed")

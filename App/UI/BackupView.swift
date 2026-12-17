@@ -36,13 +36,14 @@ struct BackupView: View {
                 }
                 Button("选择备份文件") { importing = true }
             } footer: {
-                Text("保存电量、使用记录、主题、提醒阈值、充满选项和刷新间隔。文件包含使用时间，请妥善保管。位置、蓝牙标识、实验日志和权限开关不在备份中。")
+                Text("保存电量、长期摘要、使用记录、主题、提醒阈值、充满选项和刷新间隔。文件包含使用时间，请妥善保管。位置、蓝牙标识、实验日志和权限开关不在备份中。")
             }
             if let file = pending {
                 Section("恢复预览") {
                     LabeledContent("备份日期", value: file.created.formatted())
                     LabeledContent("电量采样", value: "\(file.history.samples.count) 条")
                     LabeledContent("使用记录", value: "\(file.usage.sessions.count) 段")
+                    LabeledContent("长期摘要", value: "\(file.endurance?.days.count ?? 0) 条")
                     LabeledContent("主题", value: file.palette)
                     Button("恢复并替换现有记录", role: .destructive) { confirm = true }
                     Button("取消预览") { pending = nil }

@@ -6,6 +6,7 @@ struct DashboardView: View {
     @ObservedObject var bluetooth: BluetoothMonitor
     @ObservedObject private var finder: FinderModel
     @Environment(\.scenePhase) private var scenePhase
+    @AppStorage("screenMode") private var screenMode = "system"
     @State private var selection = Tab.home
 
     private enum Tab: Hashable {
@@ -52,7 +53,7 @@ struct DashboardView: View {
             }
         }
         .tint(Theme.accent)
-        .preferredColorScheme(.dark)
+        .preferredColorScheme(screenMode == "system" ? nil : (screenMode == "light" ? .light : .dark))
         .onReceive(NotificationCenter.default.publisher(for: AVAudioSession.routeChangeNotification).receive(on: RunLoop.main)) { _ in
             bluetooth.updateAudioRoute()
         }

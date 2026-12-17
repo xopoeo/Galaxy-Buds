@@ -44,7 +44,8 @@ struct AdvertisedBattery {
     var hasBatteryValues: Bool { caseLevel != nil || a != nil || b != nil }
     /// Complete manufacturer-data blob in hex. Used by scenario comparison:
     /// a single status byte does not change in the user's captures.
-    let frameHex: String
+    let frame: Data
+    var frameHex: String { frame.map { String(format: "%02X", $0) }.joined(separator: " ") }
 }
 
 enum AdvertisementDecoder {
@@ -159,15 +160,7 @@ enum AdvertisementDecoder {
         let values = Array(b[valueStart..<valueEnd])
         guard values.count >= 1, values.count <= 6 else { return nil }
 
-        func percent(_ raw: UInt8) -> Int? { raw <= 100 ? Int(raw) : nil }
-
-        var caseLevel: Int?
-        var a: Int?
-        var bLevel: Int?
-        if values.count >= 1 { caseLevel = percent(values[0]) }
-        if values.count >= 2 { a = percent(values[1]) }
-        if values.count >= 3 { bLevel = percent(values[2]) }
-        let frameHex = b.map { String(format: "%02X", $0) }.joined(separator: " ")
+        let (caseLevel, a, bLevel) = levels(from: values)
 
         return AdvertisedBattery(
             caseLevel: caseLevel,
@@ -179,8 +172,17 @@ enum AdvertisementDecoder {
             frameLength: b.count,
             batteryCount: values.count,
             rawValues: values,
-            frameHex: frameHex
+            frame: data
         )
+    }
+
+    /// Shared by live decoding and replay of the redacted battery field.
+    static func levels(from values: [UInt8]) -> (Int?, Int?, Int?) {
+        func level(_ index: Int) -> Int? {
+            guard values.indices.contains(index), values[index] <= 100 else { return nil }
+            return Int(values[index])
+        }
+        return (level(0), level(1), level(2))
     }
 
     /// Unverified hypothesis, diagnostics only: some earbuds encode "charging"
@@ -215,9 +217,23 @@ enum AdvertisementDecoder {
         guard !needle.isEmpty, haystack.count >= needle.count else { return nil }
         var index = max(0, from)
         while index + needle.count <= haystack.count {
-            if Array(haystack[index..<(index + needle.count)]) == needle { return index }
+            if haystack[index] == needle[0], haystack[index..<(index + needle.count)].elementsEqual(needle) { return index }
             index += 1
         }
         return nil
+    }
+}
+
+/// Only coalesce battery processing. Trial sampling runs before this gate.
+struct PassiveBatteryGate {
+    private var previous: [UInt8]?
+    private var acceptedAt = Date.distantPast
+
+    mutating func accept(_ values: [UInt8], at now: Date) -> Bool {
+        let elapsed = now.timeIntervalSince(acceptedAt)
+        guard elapsed < 0 || elapsed >= (previous == values ? 60 : 1) else { return false }
+        previous = values
+        acceptedAt = now
+        return true
     }
 }

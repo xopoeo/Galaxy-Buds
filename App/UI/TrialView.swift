@@ -12,7 +12,7 @@ struct TrialView: View {
         List {
             Section("降噪广播对照") {
                 Text("戴好双耳，保持播放状态不变。长按耳机切换模式，听到提示后立即点对应标签。每段保持 30 秒，按降噪、环境音、降噪、环境音的顺序交替。能切换到关闭时也可加入两轮。")
-                Text("按钮只记录你听到的模式，不会向耳机发送指令。三种模式各记录两轮后会自动结束，最长 4 分钟。")
+                Text("按钮只记录你听到的模式，不会向耳机发送指令。至少三种标记各记录两轮且数据足够后会自动结束，最长 4 分钟。")
                     .font(.footnote).foregroundStyle(.secondary)
                 if recorder.running {
                     TimelineView(.periodic(from: .now, by: 1)) { tick in
@@ -28,6 +28,11 @@ struct TrialView: View {
                             Button(label) { recorder.mark(label) }.buttonStyle(.bordered)
                         }
                     }
+                    Menu("标记其他场景") {
+                        ForEach(["开盖", "关盖", "双耳佩戴", "摘下", "仅左耳", "仅右耳", "放入盒内"], id: \.self) { label in
+                            Button(label) { recorder.mark(label) }
+                        }
+                    }
                     Button("结束并分析") { bluetooth.finishTrial() }
                 } else {
                     Button("开始采样") {
@@ -36,6 +41,13 @@ struct TrialView: View {
                     if !bluetooth.canStartTrial {
                         Text("先开盒并在首页刷新到耳机电量，等控制探测结束后再试。").font(.footnote)
                     }
+                }
+            }
+            if recorder.running, let activeTrial = recorder.trial {
+                Section("实时广播 · 新帧在上") {
+                    LiveFrames(trial: activeTrial)
+                    Text("横向滚动查看首帧差分，橙色表示相较上一条同长度广播的变化。")
+                        .font(.caption).foregroundStyle(.secondary)
                 }
             }
             if let trial = recorder.trial {

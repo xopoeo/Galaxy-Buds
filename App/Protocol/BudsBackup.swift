@@ -10,6 +10,7 @@ struct BudsBackup: Codable {
     let breakMinutes: Int
     let refreshInterval: Int
     let fullParts: [String]
+    var endurance: EnduranceLog? = nil
 
     enum Failure: Error { case invalid, tooLarge }
     static let limit = 12 * 1024 * 1024
@@ -31,7 +32,7 @@ struct BudsBackup: Codable {
     }
 
     private func validate(now: Date) throws {
-        guard version == 1, created <= now.addingTimeInterval(300),
+        guard endurance?.valid != false, version == 1, created <= now.addingTimeInterval(300),
               history.samples.count <= 25000, usage.sessions.count <= 30000,
               [10, 15, 20, 30].contains(threshold), [30, 45, 60, 90].contains(breakMinutes),
               [0, 60, 300, 900, 1800].contains(refreshInterval),

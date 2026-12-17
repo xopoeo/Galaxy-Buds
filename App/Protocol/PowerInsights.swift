@@ -17,10 +17,10 @@ struct PowerRun {
 
 extension BatteryHistory {
     // Keep runs separate across gaps, changes of direction and known session boundaries.
-    func forecast(_ part: BatteryPart, charging: Bool, now: Date, since: Date? = nil) -> PowerForecast? {
+    func forecast(_ part: BatteryPart, charging: Bool, now: Date, since: Date? = nil, planning: Bool = false) -> PowerForecast? {
         guard let last = samples.last, let level = last.level(part),
               last.date <= now, now.timeIntervalSince(last.date) < 900,
-              charging ? level < 100 : level > 0,
+              planning || (charging ? level < 100 : level > 0),
               since.map({ last.date >= $0 }) ?? true else { return nil }
         var runs: [PowerRun] = []
         var start: BatterySample?
@@ -62,7 +62,7 @@ extension BatteryHistory {
         }
         let delta = charging ? 100 - level : level
         let finish = last.date.addingTimeInterval(Double(delta) * 3600 / rate)
-        guard finish > now else { return nil }
+        guard planning || finish > now else { return nil }
         return PowerForecast(finish: finish, perHour: rate, historicalRuns: n, usesCurrentRate: current != nil)
     }
 

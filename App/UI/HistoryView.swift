@@ -77,10 +77,12 @@ struct HistoryView: View {
                     chartCard
                     remainingCard
                     DischargeView(days: discharge)
+                    EnduranceCard(log: bluetooth.endurance)
                     usageCard
+                    ListeningCalendar(usage: bluetooth.usage)
                     Button("清除历史记录", role: .destructive) { confirmingClear = true }
                         .font(.footnote)
-                        .disabled(bluetooth.history.samples.isEmpty && bluetooth.usage.sessions.isEmpty)
+                        .disabled(bluetooth.history.samples.isEmpty && bluetooth.usage.sessions.isEmpty && bluetooth.endurance.days.isEmpty)
                 }
                 .padding(.horizontal, 18).padding(.bottom, 28)
                 .frame(maxWidth: 580).frame(maxWidth: .infinity)
@@ -97,7 +99,7 @@ struct HistoryView: View {
                 if case .failure = result { failed = true }
             }
             .alert("电量表格导出失败", isPresented: $failed) { Button("好", role: .cancel) {} }
-            .confirmationDialog("清除全部电量历史？", isPresented: $confirmingClear, titleVisibility: .visible) {
+            .confirmationDialog("清除电量、使用记录和长期续航摘要？", isPresented: $confirmingClear, titleVisibility: .visible) {
                 Button("清除", role: .destructive) {
                     selectedDate = nil
                     bluetooth.clearHistory()

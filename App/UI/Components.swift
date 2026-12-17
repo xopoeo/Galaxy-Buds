@@ -18,9 +18,9 @@ struct PillButtonStyle: ButtonStyle {
         var body: some View {
             label
                 .font(.subheadline.weight(.semibold))
-                .foregroundStyle(.white)
+                .foregroundStyle(prominent ? Color.white : Color.primary)
                 .padding(.horizontal, 16).padding(.vertical, 10)
-                .background(prominent ? AnyShapeStyle(Theme.gradient) : AnyShapeStyle(Color.white.opacity(0.12)), in: Capsule())
+                .background(prominent ? AnyShapeStyle(Theme.gradient) : AnyShapeStyle(Color.primary.opacity(0.12)), in: Capsule())
                 .opacity(enabled ? (pressed ? 0.7 : 1) : 0.4)
         }
     }
@@ -42,7 +42,7 @@ struct BatteryRing: View {
     var body: some View {
         VStack(spacing: 6) {
             ZStack {
-                Circle().stroke(Color.white.opacity(0.10), lineWidth: 6)
+                Circle().stroke(Color.primary.opacity(0.10), lineWidth: 6)
                 if let value, value > 0 {
                     let color = value < 15 ? Theme.batteryColor(value) : tint
                     Circle()
@@ -51,6 +51,7 @@ struct BatteryRing: View {
                                 style: StrokeStyle(lineWidth: 7, lineCap: .round))
                         .rotationEffect(.degrees(-90))
                         .animation(reduceMotion ? nil : .smooth, value: value)
+                        .modifier(ChargingPulse(enabled: charging && !reduceMotion))
                 }
                 VStack(spacing: 2) {
                     Image(systemName: charging ? "bolt.fill" : symbol).font(.caption2)
@@ -97,7 +98,7 @@ struct StatusPill: View {
             Text(text).font(.footnote.weight(.medium)).lineLimit(1)
         }
         .padding(.horizontal, 12).padding(.vertical, 6)
-        .background(Color.white.opacity(0.08), in: Capsule())
+        .background(Color.primary.opacity(0.08), in: Capsule())
     }
 }
 
@@ -120,11 +121,11 @@ struct OptionTile: View {
             .frame(maxWidth: .infinity, minHeight: 78)
             .background {
                 RoundedRectangle(cornerRadius: 20, style: .continuous)
-                    .fill(selected ? AnyShapeStyle(Theme.gradient) : AnyShapeStyle(Color.white.opacity(0.07)))
+                    .fill(selected ? AnyShapeStyle(Theme.gradient) : AnyShapeStyle(Color.primary.opacity(0.07)))
             }
             .overlay {
                 RoundedRectangle(cornerRadius: 20, style: .continuous)
-                    .stroke(Color.white.opacity(selected ? 0 : 0.08), lineWidth: 1)
+                    .stroke(Color.primary.opacity(selected ? 0 : 0.08), lineWidth: 1)
             }
         }
         .buttonStyle(.plain)
@@ -150,7 +151,7 @@ struct ChoiceBar: View {
                             .foregroundStyle(selection == index ? Color.white : Color.primary)
                             .frame(maxWidth: .infinity, minHeight: 40)
                             .background {
-                                Capsule().fill(selection == index ? AnyShapeStyle(Theme.gradient) : AnyShapeStyle(Color.white.opacity(0.08)))
+                                Capsule().fill(selection == index ? AnyShapeStyle(Theme.gradient) : AnyShapeStyle(Color.primary.opacity(0.08)))
                             }
                     }
                     .buttonStyle(.plain)
@@ -174,7 +175,7 @@ struct ToggleRow: View {
                 .font(.body.weight(.semibold))
                 .foregroundStyle(Theme.accent2)
                 .frame(width: 34, height: 34)
-                .background(Color.white.opacity(0.08), in: RoundedRectangle(cornerRadius: 10, style: .continuous))
+                .background(Color.primary.opacity(0.08), in: RoundedRectangle(cornerRadius: 10, style: .continuous))
             VStack(alignment: .leading, spacing: 2) {
                 Text(title).font(.body)
                 if let subtitle {
@@ -231,5 +232,22 @@ struct ControlStatusCard: View {
                 }
             }.card()
         }
+    }
+}
+
+private struct ChargingPulse: ViewModifier {
+    let enabled: Bool
+    @State private var bright = false
+    func body(content: Content) -> some View {
+        content.opacity(enabled && bright ? 0.60 : 1)
+            .task(id: enabled) {
+                bright = false
+                guard enabled, !ProcessInfo.processInfo.isLowPowerModeEnabled else { return }
+                for _ in 0..<4 {
+                    guard !Task.isCancelled else { return }
+                    withAnimation(.easeInOut(duration: 0.8)) { bright.toggle() }
+                    do { try await Task.sleep(nanoseconds: 800_000_000) } catch { return }
+                }
+            }
     }
 }

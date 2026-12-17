@@ -69,14 +69,10 @@ final class TrialRecorder: ObservableObject {
     }
 
     func export() throws -> Data {
-        struct Report: Encodable {
-            let schema: Int
-            let trial: ModeTrial?
-            let candidateMasks: [String]
-        }
+        guard let trial else { throw CocoaError(.fileReadCorruptFile) }
         let encoder = JSONEncoder()
         encoder.dateEncodingStrategy = .iso8601
         encoder.outputFormatting = [.sortedKeys]
-        return try encoder.encode(Report(schema: 1, trial: trial, candidateMasks: trial?.candidates ?? []))
+        return try encoder.encode(LabReport(trial))
     }
 }

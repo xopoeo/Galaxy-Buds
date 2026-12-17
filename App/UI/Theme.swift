@@ -1,4 +1,5 @@
 import SwiftUI
+import UIKit
 import Observation
 import WidgetKit
 
@@ -49,13 +50,27 @@ struct PalettePicker: View {
 
 /// 深色背景与用户选择的主题配色。
 enum Theme {
-    static var accent: Color { AppearanceSettings.shared.palette.colors.0 }
-    static var accent2: Color { AppearanceSettings.shared.palette.colors.1 }
-    static let good = Color(red: 0.32, green: 0.88, blue: 0.62)
-    static let warning = Color(red: 1.0, green: 0.68, blue: 0.28)
-    static let danger = Color(red: 1.0, green: 0.38, blue: 0.40)
-    static let cardFill = Color.white.opacity(0.07)
-    static let cardStroke = Color.white.opacity(0.10)
+    private static func adaptive(_ dark: Color, _ light: UIColor) -> Color {
+        let night = UIColor(dark)
+        return Color(uiColor: UIColor { $0.userInterfaceStyle == .dark ? night : light })
+    }
+    static var accent: Color {
+        let palette = AppearanceSettings.shared.palette
+        let day: UIColor = palette == .ice ? .systemIndigo : (palette == .mint ? .systemTeal : .systemPurple)
+        return adaptive(palette.colors.0, day)
+    }
+    static var accent2: Color {
+        let palette = AppearanceSettings.shared.palette
+        let day = palette == .ice ? UIColor(red: 0.01, green: 0.39, blue: 0.62, alpha: 1) :
+            (palette == .mint ? UIColor(red: 0.03, green: 0.43, blue: 0.24, alpha: 1) :
+                UIColor(red: 0.66, green: 0.17, blue: 0.44, alpha: 1))
+        return adaptive(palette.colors.1, day)
+    }
+    static let good = adaptive(Color(red: 0.32, green: 0.88, blue: 0.62), UIColor(red: 0, green: 0.43, blue: 0.24, alpha: 1))
+    static let warning = adaptive(Color(red: 1, green: 0.68, blue: 0.28), UIColor(red: 0.65, green: 0.32, blue: 0, alpha: 1))
+    static let danger = adaptive(Color(red: 1, green: 0.38, blue: 0.40), .systemRed)
+    static let cardFill = adaptive(Color.white.opacity(0.07), UIColor.white.withAlphaComponent(0.86))
+    static let cardStroke = Color.primary.opacity(0.10)
 
     static var gradient: LinearGradient {
         LinearGradient(colors: [accent, accent2], startPoint: .topLeading, endPoint: .bottomTrailing)
@@ -71,14 +86,15 @@ enum Theme {
 }
 
 struct AppBackground: View {
+    @Environment(\.colorScheme) private var scheme
     var body: some View {
         ZStack {
-            LinearGradient(colors: [Color(red: 0.06, green: 0.07, blue: 0.17), Color(red: 0.02, green: 0.02, blue: 0.07)],
+            LinearGradient(colors: scheme == .light ? [Color(uiColor: .systemGroupedBackground), Color.white] : [Color(red: 0.06, green: 0.07, blue: 0.17), Color(red: 0.02, green: 0.02, blue: 0.07)],
                            startPoint: .top, endPoint: .bottom)
             // 用径向渐变代替模糊圆，滚动时不需要实时计算模糊。
-            RadialGradient(colors: [Theme.accent.opacity(0.32), .clear], center: .center, startRadius: 0, endRadius: 260)
+            RadialGradient(colors: [Theme.accent.opacity(scheme == .light ? 0.11 : 0.32), .clear], center: .center, startRadius: 0, endRadius: 260)
                 .frame(width: 520, height: 520).offset(x: -120, y: -260)
-            RadialGradient(colors: [Theme.accent2.opacity(0.18), .clear], center: .center, startRadius: 0, endRadius: 230)
+            RadialGradient(colors: [Theme.accent2.opacity(scheme == .light ? 0.07 : 0.18), .clear], center: .center, startRadius: 0, endRadius: 230)
                 .frame(width: 460, height: 460).offset(x: 150, y: -120)
         }
         .drawingGroup()

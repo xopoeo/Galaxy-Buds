@@ -4,6 +4,7 @@ import SwiftUI
 struct MoreView: View {
     @ObservedObject var bluetooth: BluetoothMonitor
 
+    @AppStorage("screenMode") private var screenMode = "system"
     private let breakOptions = [30, 45, 60, 90]
     private let thresholds = [10, 15, 20, 30]
     private let intervals: [(title: String, seconds: Int)] = [
@@ -16,7 +17,17 @@ struct MoreView: View {
                 VStack(spacing: 20) {
                     PageTitle(text: "设置")
                     deviceCard
-                    group("个性主题") { PalettePicker() }
+                    group("外观与布局") {
+                        Picker("外观", selection: $screenMode) {
+                            Text("跟随系统").tag("system")
+                            Text("浅色").tag("light")
+                            Text("深色").tag("dark")
+                        }.pickerStyle(.segmented)
+                        PalettePicker()
+                        NavigationLink { LayoutEditor() } label: {
+                            NavLabel(title: "自定义首页", subtitle: "拖动排序或隐藏卡片", symbol: "rectangle.3.group")
+                        }.buttonStyle(.plain)
+                    }
                     group("提醒") { alertRows }
                     group("Siri 与快捷指令") {
                         Label("查询 Galaxy Buds 电量", systemImage: "waveform.circle.fill")
@@ -74,6 +85,7 @@ struct MoreView: View {
                           selection: thresholds.firstIndex(of: bluetooth.alertThreshold) ?? 2) { index in
                     bluetooth.alertThreshold = thresholds[index]
                 }
+                ToggleRow(title: "充电接触异常提醒", subtitle: "仅在持续收到三项电量且单耳未见上升时提示。", symbol: "bolt.trianglebadge.exclamationmark", isOn: $bluetooth.contactAlerts)
                 ToggleRow(title: "双耳耗电异常提醒", subtitle: "连续对比至少 20 分钟，每次连接最多提醒一次。", symbol: "chart.line.downtrend.xyaxis", isOn: $bluetooth.imbalanceAlerts)
                 Text("充满时通知").font(.subheadline).foregroundStyle(.secondary)
                 ForEach(BatteryPart.allCases) { part in
@@ -108,7 +120,7 @@ struct MoreView: View {
                       isOn: $bluetooth.liveActivityEnabled)
             divider
             if #available(iOS 26.0, *) {
-                ToggleRow(title: "后台更新电量", subtitle: "需先读到电量并启动实时活动。锁屏后继续监听，可能增加耗电，系统可能暂停更新。",
+                ToggleRow(title: "后台更新电量", subtitle: "需实时活动。连续 3 分钟未收到耳机电量广播时停止监听，回到前台后可恢复。持续监听会增加耗电。",
                           symbol: "antenna.radiowaves.left.and.right", isOn: $bluetooth.backgroundBattery)
                     .disabled(!bluetooth.liveActivityEnabled || !bluetooth.liveActivityAllowed)
                 divider
@@ -132,6 +144,12 @@ struct MoreView: View {
 
     private var toolRows: some View {
         VStack(alignment: .leading, spacing: 12) {
+            NavigationLink {
+                LabView(bluetooth: bluetooth, recorder: bluetooth.recorder)
+            } label: {
+                NavLabel(title: "蓝牙实验室", subtitle: "实时差分、场景标记与离线回放", symbol: "waveform.path.ecg")
+            }.buttonStyle(.plain)
+            divider
             NavigationLink {
                 DiagnosticsView(bluetooth: bluetooth)
             } label: {
