@@ -158,7 +158,7 @@ struct MoreView: View {
             .buttonStyle(.plain)
             divider
             NavigationLink {
-                BackupView()
+                BackupView(bluetooth: bluetooth)
             } label: {
                 NavLabel(title: "备份与恢复", subtitle: "导出记录或从 JSON 文件恢复", symbol: "externaldrive")
             }
