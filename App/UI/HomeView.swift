@@ -74,7 +74,7 @@ struct HomeView: View {
                 StatusPill(
                     text: bluetooth.state == .poweredOn ? bluetooth.connectionSummary : bluetooth.radioStatus,
                     color: bluetooth.state == .poweredOn && bluetooth.audioRouted ? Theme.good : .secondary,
-                    busy: bluetooth.scanning || bluetooth.reading
+                    busy: bluetooth.refreshing || bluetooth.reading
                 )
             }
             Spacer()

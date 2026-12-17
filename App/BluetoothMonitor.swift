@@ -75,6 +75,11 @@ final class BluetoothMonitor: NSObject, ObservableObject {
     @Published private(set) var state: CBManagerState = .unknown
     @Published private(set) var link: LinkState = .idle
     @Published private(set) var scanning = false
+    /// 正在进行一轮有时限的刷新扫描（最多 12 秒）。首页转圈只看它和 `reading`，
+    /// 降噪实验、后台监听这类持续扫描不会让首页一直转圈。
+    @Published private(set) var refreshing = false
+    /// 本轮扫描由刷新发起，结束时要清掉没有收到数据的旧电量。
+    private var clearsStaleOnFinish = false
     @Published private(set) var reading = false
     @Published private(set) var levels: [BatteryPart: Int] = [:]
     @Published private(set) var devices: [NearbyDevice] = []
@@ -660,6 +665,7 @@ final class BluetoothMonitor: NSObject, ObservableObject {
         updateAudioRoute()
         scheduleRefresh()
         broadcastLevels = [:]
+        clearsStaleOnFinish = true
         if link == .connected, let active {
             inspect(active)
             beginScan()
@@ -772,6 +778,7 @@ final class BluetoothMonitor: NSObject, ObservableObject {
         peripherals = peripherals.filter { $0.key == active?.identifier || $0.key == selectedID }
         scanning = true
         listening = true
+        refreshing = true
         if link == .idle { status = "正在查找三星 Galaxy Buds。" }
 
         let connected = central.retrieveConnectedPeripherals(withServices: [UUIDs.samsung, UUIDs.battery, UUIDs.information])
@@ -789,6 +796,9 @@ final class BluetoothMonitor: NSObject, ObservableObject {
             guard let self else { return }
             self.stopScan()
             self.log("首轮扫描结束", nil, ["发现数量": String(self.devices.count)])
+            // 只有刷新（开始时清空过广播电量）才清掉过期的部分；诊断页的重新扫描不清。
+            if self.clearsStaleOnFinish { self.updateLevels(scanFinished: true) }
+            self.clearsStaleOnFinish = false
             if self.link == .idle && self.broadcastLevels.isEmpty {
                 self.status = "本次未收到电量广播。打开充电盒后可重新刷新。"
             }
@@ -802,6 +812,7 @@ final class BluetoothMonitor: NSObject, ObservableObject {
         if central?.isScanning == true { central.stopScan() }
         scanning = false
         listening = false
+        refreshing = false
     }
 
     @discardableResult
@@ -1001,7 +1012,9 @@ final class BluetoothMonitor: NSObject, ObservableObject {
         }
     }
 
-    private func updateLevels() {
+    /// - Parameter scanFinished: 一轮刷新扫描结束时为 true。这时本轮没有收到数据的部分会从界面上清掉，
+    ///   避免一直显示之前的旧电量（例如单耳使用后放回充电盒，盒盖合上不再广播）。
+    private func updateLevels(scanFinished: Bool = false) {
         var current = broadcastLevels
         var sources = Dictionary(uniqueKeysWithValues: current.keys.map { ($0, "三星广播") })
         if trustedTarget {
@@ -1021,6 +1034,19 @@ final class BluetoothMonitor: NSObject, ObservableObject {
             evaluateAlerts()
         }
         if !sources.isEmpty, batterySource != sources { batterySource = sources }
+        if scanFinished {
+            let dropped = Set(levels.keys).subtracting(current.keys)
+            if !dropped.isEmpty {
+                for part in dropped {
+                    levels[part] = nil
+                    batterySource[part] = nil
+                    charging[part] = nil
+                    chargeTrackers[part] = nil
+                }
+                log("清除过期电量", selectedID, ["部分": dropped.map(\.rawValue).sorted().joined(separator: "、"),
+                                              "原因": "本轮扫描没有收到这部分的电量"])
+            }
+        }
     }
 
     private func finishConnection(_ peripheral: CBPeripheral, error: Error?) {
