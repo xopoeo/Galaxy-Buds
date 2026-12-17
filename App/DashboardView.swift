@@ -57,6 +57,12 @@ struct DashboardView: View {
         .onReceive(NotificationCenter.default.publisher(for: AVAudioSession.routeChangeNotification).receive(on: RunLoop.main)) { _ in
             bluetooth.updateAudioRoute()
         }
+        .onReceive(NotificationCenter.default.publisher(for: .NSProcessInfoPowerStateDidChange).receive(on: RunLoop.main)) { _ in
+            bluetooth.policyChanged()
+        }
+        .onReceive(NotificationCenter.default.publisher(for: UIApplication.significantTimeChangeNotification)) { _ in
+            bluetooth.policyChanged()
+        }
         .onChange(of: scenePhase, initial: true) { _, phase in
             if phase == .active { bluetooth.resume() }
             if phase == .background { bluetooth.pause() }

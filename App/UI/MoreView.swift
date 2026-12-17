@@ -17,6 +17,9 @@ struct MoreView: View {
                 VStack(spacing: 20) {
                     PageTitle(text: "设置")
                     deviceCard
+                    NavigationLink { EnergyView(bt: bluetooth) } label: {
+                        NavLabel(title: "节能与数据中心", subtitle: "智能刷新、使用场景、提醒与桌面模式", symbol: "leaf.fill")
+                    }.buttonStyle(.plain).card()
                     group("外观与布局") {
                         Picker("外观", selection: $screenMode) {
                             Text("跟随系统").tag("system")

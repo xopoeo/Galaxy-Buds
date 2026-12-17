@@ -79,3 +79,43 @@ extension ModeTrial.Entry {
         return delta.indices.filter { delta[$0] != other[$0] }
     }
 }
+
+extension LabReport {
+    /// Count transitions between comparable frames only. Never expose payloads.
+    func frequentOffsets() -> [String] {
+        var prior = [Int: [UInt8]]()
+        var counts = [String: Int]()
+        for row in trial.entries where row.event == "frame" {
+            guard let bytes = row.delta else { continue }
+            if let last = prior[bytes.count] {
+                for i in bytes.indices where bytes[i] != last[i] {
+                    counts["\(bytes.count)B [\(i)]", default: 0] += 1
+                }
+            }
+            prior[bytes.count] = bytes
+        }
+        return counts.filter { $0.value >= 2 }.sorted {
+            $0.value == $1.value ? $0.key < $1.key : $0.value > $1.value
+        }.prefix(10).map { "\($0.key) · \($0.value) 次变化" }
+    }
+
+    static func repeatScore(_ reports: [LabReport]) -> String {
+        guard reports.count >= 2, let first = reports.first else { return "至少选择两次实验" }
+        let marks = Set(first.trial.entries.filter { $0.event == "mark" }.map(\.mode))
+        guard marks.count >= 2, reports.allSatisfy({
+            $0.trial.model == first.trial.model && Set($0.trial.entries.filter { $0.event == "mark" }.map(\.mode)) == marks
+        }) else { return "型号或标记不一致，无法评分" }
+        var support = [String:Int]()
+        for report in reports {
+            for mask in Set(report.candidateMasks) {
+                let fields = mask.components(separatedBy: " 0x")
+                guard fields.count == 2, let bits = UInt8(fields[1], radix: 16) else { continue }
+                for bit in 0..<8 where bits & (1 << bit) != 0 {
+                    support["\(fields[0]) 位 \(bit)", default: 0] += 1
+                }
+            }
+        }
+        guard let best = support.values.max(), let name = support.keys.filter({ support[$0] == best }).sorted().first else { return "没有候选位，无法评分" }
+        return "\(name) 复现率 \(best * 100 / reports.count)%（\(best)/\(reports.count)），仅统计出现次数，不代表识别准确率。"
+    }
+}

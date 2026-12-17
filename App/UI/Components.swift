@@ -38,20 +38,21 @@ struct BatteryRing: View {
     var charging = false
     /// 手动刷新后等新结果：没有电量时显示“读取中”。
     var waiting = false
+    var saving = false
 
     var body: some View {
         VStack(spacing: 6) {
             ZStack {
                 Circle().stroke(Color.primary.opacity(0.10), lineWidth: 6)
                 if let value, value > 0 {
-                    let color = value < 15 ? Theme.batteryColor(value) : tint
+                    let color = value <= 15 ? Theme.danger : (value <= 30 ? Theme.warning : (value >= 80 ? Theme.good : tint))
                     Circle()
                         .trim(from: 0, to: CGFloat(value) / 100)
                         .stroke(AngularGradient(colors: [color.opacity(0.55), color, color], center: .center),
                                 style: StrokeStyle(lineWidth: 7, lineCap: .round))
                         .rotationEffect(.degrees(-90))
-                        .animation(reduceMotion ? nil : .smooth, value: value)
-                        .modifier(ChargingPulse(enabled: charging && !reduceMotion))
+                        .animation(reduceMotion || saving ? nil : .smooth, value: value)
+                        .modifier(ChargingPulse(enabled: charging && !reduceMotion && !saving))
                 }
                 VStack(spacing: 2) {
                     Image(systemName: charging ? "bolt.fill" : symbol).font(.caption2)

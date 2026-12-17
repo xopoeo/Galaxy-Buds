@@ -2,6 +2,7 @@ import Combine
 import AVFoundation
 import WidgetKit
 import CoreBluetooth
+import UserNotifications
 import Foundation
 
 struct NearbyDevice: Identifiable {
@@ -117,6 +118,118 @@ final class BluetoothMonitor: NSObject, ObservableObject {
     private var trialDeadline: DispatchWorkItem?
     private var activityObserver: Task<Void, Never>?
     private var backgroundPackets = 0
+    @Published var energy: EnergyPolicy = {
+        guard let data = UserDefaults.standard.data(forKey: "energy17"),
+              let policy = try? JSONDecoder().decode(EnergyPolicy.self, from: data) else { return EnergyPolicy() }
+        return policy
+    }() {
+        didSet {
+            UserDefaults.standard.set(try? JSONEncoder().encode(energy), forKey: "energy17")
+            policyChanged()
+            planCharge()
+        }
+    }
+    @Published private(set) var saving = false
+    @Published private(set) var misses = 0
+    @Published private(set) var radioDays = UserDefaults.standard.data(forKey: "radio17").flatMap {
+        try? JSONDecoder().decode([RadioDay].self, from: $0)
+    } ?? []
+    @Published var scenes = UserDefaults.standard.dictionary(forKey: "usageScenes") as? [String:String] ?? [:] {
+        didSet { UserDefaults.standard.set(scenes, forKey: "usageScenes") }
+    }
+    private var boundary: DispatchWorkItem?
+    private var regularScan = false
+    private var lastChargeCheck = Date.distantPast
+    private var chargeEligible = false
+    var cadence: Int {
+        energy.interval(base: refreshInterval, level: [levels[.left], levels[.right]].compactMap { $0 }.min(), misses: misses)
+    }
+
+    func policyChanged() {
+        let cal = Calendar.current
+        let now = Date()
+        let quiet = energy.quiet(cal.component(.hour, from: now))
+        saving = energy.saver || (energy.followSystem && ProcessInfo.processInfo.isLowPowerModeEnabled) || quiet
+        finder.suspended = saving
+        boundary?.cancel()
+        if energy.night, energy.start != energy.end {
+            let hour = quiet ? energy.end : energy.start
+            if let date = cal.nextDate(after: now, matching: DateComponents(hour: hour, minute: 0), matchingPolicy: .nextTime) {
+                let task = DispatchWorkItem { [weak self] in self?.policyChanged() }
+                boundary = task
+                DispatchQueue.main.asyncAfter(deadline: .now() + date.timeIntervalSince(now) + 0.5, execute: task)
+            }
+        }
+        if !energy.forgotten { cancelAdvice("forgotten") }
+        if saving && !foreground && listening && !recorder.running { stopBackground("energyPolicy") }
+        scheduleRefresh()
+    }
+
+    private func account(from start: Date, passive: Bool) {
+        let now = Date(), cal = Calendar.current
+        let day = cal.startOfDay(for: now)
+        var rows = radioDays.filter { now.timeIntervalSince($0.day) < 7 * 86400 }
+        var row = RadioDay(day: day)
+        if rows.last?.day == day { row = rows.removeLast() }
+        let duration = max(0, now.timeIntervalSince(start))
+        row.callbacks += callbacks
+        if passive {
+            row.passive += duration
+            row.frames += backgroundPackets
+            row.applied += batteryUpdates
+        } else {
+            row.scans += 1
+            row.active += duration
+        }
+        if duration >= 10 && Double(callbacks) / duration >= 40 {
+            row.busy = Array((row.busy + [start]).suffix(24))
+            log("高频扫描时段", nil, ["回调次数": String(callbacks), "秒": String(Int(duration))])
+        }
+        radioDays = rows + [row]
+        UserDefaults.standard.set(try? JSONEncoder().encode(radioDays), forKey: "radio17")
+    }
+
+    private func closeRegularScan() {
+        guard regularScan else { return }
+        regularScan = false
+        account(from: scanStarted, passive: false)
+    }
+
+    private func cancelAdvice(_ key: String) {
+        UNUserNotificationCenter.current().removePendingNotificationRequests(withIdentifiers: [key])
+    }
+
+    private func advice(_ key: String, body: String, after seconds: Double) {
+        let text = UNMutableNotificationContent()
+        text.title = "Galaxy Buds"
+        text.body = body
+        text.sound = .default
+        let timer = UNTimeIntervalNotificationTrigger(timeInterval: max(1, seconds), repeats: false)
+        UNUserNotificationCenter.current().add(UNNotificationRequest(identifier: key, content: text, trigger: timer))
+    }
+
+    private func planCharge() {
+        cancelAdvice("habitCharge")
+        guard alertsEnabled, energy.habit, let lastReading, Date().timeIntervalSince(lastReading) < 900,
+              let hour = usage.usualHour(now: Date()),
+              let next = Calendar.current.nextDate(after: Date(), matching: DateComponents(hour: hour, minute: 0), matchingPolicy: .nextTime),
+              next.timeIntervalSinceNow < 3 * 3600,
+              [BatteryPart.left, .right].contains(where: { (levels[$0] ?? 101) <= 30 && !isCharging($0) }) else { return }
+        let key = "habitChargeTarget"
+        if next.timeIntervalSinceNow <= 1800 && UserDefaults.standard.double(forKey: key) == next.timeIntervalSince1970 { return }
+        UserDefaults.standard.set(next.timeIntervalSince1970, forKey: key)
+        advice("habitCharge", body: "通常在 \(hour) 点使用耳机，上次读到单耳电量不超过 30%，出发前记得检查充电。", after: next.timeIntervalSinceNow - 1800)
+    }
+
+    private func routeAdvice() {
+        cancelAdvice("forgotten")
+        guard !audioRouted, alertsEnabled, energy.forgotten,
+              let session = usage.sessions.last, session.isOpen, Date().timeIntervalSince(session.start) >= 120,
+              !isCharging(.left), !isCharging(.right) else { return }
+        let hint = finder.recordLocation && finder.place != nil ? "可在位置页查看上次记录。" : ""
+        advice("forgotten", body: "耳机音频已断开，请确认已随身携带。" + hint, after: 90)
+    }
+
     private var passiveGate = PassiveBatteryGate()
     private var lastPassiveBattery: AdvertisedBattery?
     private var silenceDeadline: DispatchWorkItem?
@@ -150,6 +263,7 @@ final class BluetoothMonitor: NSObject, ObservableObject {
         activityObserver = nil
         guard let start = backgroundStarted else { return }
         backgroundStarted = nil
+        account(from: start, passive: true)
         log("后台监听结束", nil, ["原因": reason, "时长秒": String(Int(Date().timeIntervalSince(start))),
             "回调次数": String(callbacks), "电量帧": String(backgroundPackets), "处理次数": String(batteryUpdates)])
     }
@@ -185,6 +299,7 @@ final class BluetoothMonitor: NSObject, ObservableObject {
         recorder.stop(reason, background: !foreground)
         log("降噪实验结束", nil, ["原因": reason, "帧数": String(recorder.count)])
         if foreground { stopScan(); scheduleRefresh() }
+        else if listening && saving { stopBackground("energyPolicy") }
         else if listening {
             lastSignal = Date()
             checkSilence(after: 180)
@@ -192,6 +307,7 @@ final class BluetoothMonitor: NSObject, ObservableObject {
     }
 
     private func startPassiveScan() {
+        closeRegularScan()
         passiveGate = PassiveBatteryGate()
         lastPassiveBattery = nil
         scanDeadline?.cancel()
@@ -227,6 +343,7 @@ final class BluetoothMonitor: NSObject, ObservableObject {
         didSet {
             UserDefaults.standard.set(alertsEnabled, forKey: "alertsEnabled")
             guard alertsEnabled != oldValue else { return }
+            if !alertsEnabled { cancelAdvice("forgotten"); cancelAdvice("habitCharge") }
             if alertsEnabled {
                 alertsDenied = false
                 alerts.requestAuthorization { [weak self] granted in
@@ -400,6 +517,8 @@ final class BluetoothMonitor: NSObject, ObservableObject {
             try BatteryHistoryStore.replace(history)
             throw error
         }
+        cancelAdvice("habitCharge")
+        cancelAdvice("forgotten")
         history = archive.history
         saveEndurance(archive.endurance ?? EnduranceLog())
         learnPower(now: Date(), notify: false)
@@ -452,13 +571,14 @@ final class BluetoothMonitor: NSObject, ObservableObject {
 
     /// 音频路由到耳机或离开耳机时：记录使用时长，连上时立即读一次电量，断开时停止定时刷新。
     private func audioRouteChanged() {
+        routeAdvice()
         if breakEnabled { updateBreak() }
         fasterEar = nil
         alertedImbalance = false
         log(audioRouted ? "耳机已连接" : "耳机已断开", selectedID)
         syncUsage()
         scheduleRefresh()
-        if audioRouted, foreground, !scanning, !checkingRoute { refresh() }
+        if audioRouted, foreground, !saving, !scanning, !checkingRoute { refresh() }
     }
 
     /// 更新使用记录。开始或结束一段时立即保存，其余只更新“最后确认时间”，每 5 分钟落盘一次。
@@ -476,6 +596,9 @@ final class BluetoothMonitor: NSObject, ObservableObject {
     }
 
     func clearUsage() {
+        scenes = [:]
+        cancelAdvice("habitCharge")
+        cancelAdvice("forgotten")
         usageWorking.clear()
         fasterEar = nil
         alertedImbalance = false
@@ -487,7 +610,7 @@ final class BluetoothMonitor: NSObject, ObservableObject {
     private func scheduleRefresh() {
         scheduledRefresh?.cancel()
         scheduledRefresh = nil
-        guard foreground, !recorder.running, state == .poweredOn, refreshInterval > 0, shouldRefreshPeriodically else { return }
+        guard foreground, !recorder.running, state == .poweredOn, !saving, refreshInterval > 0, shouldRefreshPeriodically else { return }
         let task = DispatchWorkItem { [weak self] in
             guard let self else { return }
             self.scheduledRefresh = nil
@@ -496,7 +619,7 @@ final class BluetoothMonitor: NSObject, ObservableObject {
             else { self.scheduleRefresh() }
         }
         scheduledRefresh = task
-        DispatchQueue.main.asyncAfter(deadline: .now() + Double(refreshInterval), execute: task)
+        DispatchQueue.main.asyncAfter(deadline: .now() + Double(cadence), execute: task)
     }
 
     func detectControls() {
@@ -747,6 +870,7 @@ final class BluetoothMonitor: NSObject, ObservableObject {
             levels[.chargingCase] = previous.box
         }
         central = CBCentralManager(delegate: self, queue: .main)
+        policyChanged()
         learnPower(now: Date(), notify: false)
         log("应用启动", nil, environmentFields())
         if breakEnabled {
@@ -808,6 +932,7 @@ final class BluetoothMonitor: NSObject, ObservableObject {
             if !recorder.running { stopScan() }
         }
         foreground = true
+        policyChanged()
         updateAudioRoute()
         scheduleRefresh()
         // 短时间内切换页面或重新激活时合并自动刷新，手动刷新不受限制。
@@ -819,7 +944,9 @@ final class BluetoothMonitor: NSObject, ObservableObject {
         foreground = false
         scheduledRefresh?.cancel()
         backgroundPackets = 0
+        closeRegularScan()
         guard #available(iOS 26.0, *) else { stopBackground("requiresIOS26"); return }
+        guard !saving || recorder.running else { stopBackground("energyPolicy"); return }
         guard backgroundBattery else { stopBackground("disabled"); return }
         guard state == .poweredOn, advertisedToken != nil else { stopBackground("noTarget"); return }
         guard liveActivityEnabled, liveActivity.active else { stopBackground("noLiveActivity"); return }
@@ -892,7 +1019,7 @@ final class BluetoothMonitor: NSObject, ObservableObject {
 
     /// 切到“耳机”页或回到前台时调用：没有在扫描就立即读一次电量。
     func refreshOnShow() {
-        guard state == .poweredOn, !scanning, !reading,
+        guard !saving, state == .poweredOn, !scanning, !reading,
               Date().timeIntervalSince(lastRefreshEnd) >= 30 else { return }
         refresh()
     }
@@ -902,6 +1029,7 @@ final class BluetoothMonitor: NSObject, ObservableObject {
         stopScan()
         startupScan = startup
         earlyStopScheduled = false
+        regularScan = true
         scanStarted = Date()
         callbacks = 0
         lastTargetFrame = nil
@@ -929,6 +1057,10 @@ final class BluetoothMonitor: NSObject, ObservableObject {
             guard let self else { return }
             if (self.clearsStaleOnFinish || self.startupScan), !self.broadcastLevels.isEmpty {
                 self.lastRefreshEnd = Date()
+            }
+            if self.clearsStaleOnFinish || self.startupScan {
+                self.misses = self.broadcastLevels.isEmpty && self.values.isEmpty ? min(4, self.misses + 1) : 0
+                self.scheduleRefresh()
             }
             self.stopScan()
             self.log("首轮扫描结束", nil, ["发现数量": String(self.devices.count),
@@ -958,6 +1090,7 @@ final class BluetoothMonitor: NSObject, ObservableObject {
     }
 
     private func stopScan() {
+        closeRegularScan()
         scanDeadline?.cancel()
         lastPassiveBattery = nil
         lastTargetFrame = nil
@@ -1024,6 +1157,9 @@ final class BluetoothMonitor: NSObject, ObservableObject {
     private func select(_ candidate: NearbyDevice) {
         guard selectedID != candidate.id else { return }
         if selectedID != nil {
+            misses = 0
+            cancelAdvice("habitCharge")
+            cancelAdvice("forgotten")
             finishTrial("deviceChanged")
             usageWorking.closeOpenSession()
             fasterEar = nil
@@ -1191,6 +1327,15 @@ final class BluetoothMonitor: NSObject, ObservableObject {
             syncUsage(current)
             recordHistory(current)
             evaluateAlerts()
+            if energy.forgotten && (isCharging(.left) || isCharging(.right)) { cancelAdvice("forgotten") }
+            if energy.habit && alertsEnabled {
+                let low = [BatteryPart.left, .right].contains { (levels[$0] ?? 101) <= 30 && !isCharging($0) }
+                if low != chargeEligible || (low && Date().timeIntervalSince(lastChargeCheck) >= 600) {
+                    chargeEligible = low
+                    lastChargeCheck = Date()
+                    planCharge()
+                }
+            }
         }
         if !sources.isEmpty, batterySource != sources { batterySource = sources }
         if scanFinished {
@@ -1282,6 +1427,7 @@ final class BluetoothMonitor: NSObject, ObservableObject {
     }
 
     func clearHistory() {
+        cancelAdvice("habitCharge")
         saveEndurance(EnduranceLog())
         caseLearning = CaseLearning(samples: [])
         notifiedContact = nil
@@ -1343,6 +1489,9 @@ final class BluetoothMonitor: NSObject, ObservableObject {
                     + "，历史段数 \(value.historicalRuns)，当前速度参与 \(value.usesCurrentRate)"
             }
         }
+        fields["节能暂停"] = String(saving)
+        fields["自适应间隔秒"] = String(cadence)
+        fields["连续未读到电量"] = String(misses)
         fields["后台电量开关"] = String(backgroundBattery)
         fields["实时活动有效"] = String(liveActivity.active)
         fields["最近后台电量帧"] = String(backgroundPackets)
@@ -1364,7 +1513,7 @@ extension BluetoothMonitor: CBCentralManagerDelegate {
         log("蓝牙状态", nil, ["状态": radioStatus])
         if state == .poweredOn {
             suppressAutomaticConnection = false
-            beginScan(startup: true)
+            if !saving { beginScan(startup: true) }
         } else {
             if foreground { finishTrial("bluetoothUnavailable") } else { stopBackground("bluetoothUnavailable") }
             stopScan()
@@ -1398,6 +1547,11 @@ extension BluetoothMonitor: CBCentralManagerDelegate {
            Date().timeIntervalSince(start) >= Self.trialLimit {
             finishTrial("timeout")
             if foreground { return }
+        }
+        if !foreground, !recorder.running, energy.night, callbacks % 64 == 1,
+           energy.quiet(Calendar.current.component(.hour, from: Date())) {
+            stopBackground("night")
+            return
         }
         if !foreground || recorder.running {
             guard let manufacturer, AdvertisementDecoder.manufacturerID(manufacturer) == 0x0075,

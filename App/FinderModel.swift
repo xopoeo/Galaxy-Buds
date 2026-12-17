@@ -25,6 +25,9 @@ final class FinderModel: NSObject, ObservableObject, CLLocationManagerDelegate {
         }
     }
 
+    var suspended = false {
+        didSet { if suspended { pendingSighting = nil; manager.stopUpdatingLocation() } }
+    }
     private let manager = CLLocationManager()
     private var lastSeenPublish = Date.distantPast
     private var lastLocationRequest = Date.distantPast
@@ -48,7 +51,7 @@ final class FinderModel: NSObject, ObservableObject, CLLocationManagerDelegate {
 
     /// 每收到一条耳机广播调用一次。
     func sighting() {
-        guard recordLocation else { return }
+        guard recordLocation, !suspended else { return }
         let now = Date()
         if now.timeIntervalSince(lastSeenPublish) >= 5 {
             lastSeenPublish = now
@@ -72,6 +75,7 @@ final class FinderModel: NSObject, ObservableObject, CLLocationManagerDelegate {
     // MARK: 定位
 
     private func requestLocationIfAllowed() {
+        guard !suspended else { return }
         switch manager.authorizationStatus {
         case .notDetermined:
             manager.requestWhenInUseAuthorization()

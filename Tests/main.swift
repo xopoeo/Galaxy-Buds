@@ -479,9 +479,42 @@ do {
     encoder.dateEncodingStrategy = .iso8601
     let report = try LabReport.read(encoder.encode(LabReport(trial)))
     precondition(report.trial.frames == 12)
+    precondition(report.frequentOffsets() == ["39B [26] · 3 次变化"])
+    precondition(LabReport.repeatScore([report, report]).contains("100%"))
     precondition(LabReport.common([report, report]) == ["39B [26] 0x04"])
     precondition((try? LabReport.read(Data("{}".utf8))) == nil)
     let (box, left, right) = AdvertisementDecoder.levels(from: [255, 0, 100])
     precondition(box == nil && left == 0 && right == 100)
 }
 print("Travel, case charging, endurance and lab checks passed")
+
+do {
+    var policy = EnergyPolicy()
+    precondition(policy.interval(base: 0, level: 20, misses: 3) == 0)
+    precondition(policy.interval(base: 300, level: 70, misses: 0) == 600)
+    precondition(policy.interval(base: 300, level: 20, misses: 0) == 150)
+    precondition(policy.interval(base: 60, level: 1, misses: 0) == 60)
+    precondition(policy.interval(base: 300, level: nil, misses: 2) == 1200)
+    precondition(policy.interval(base: 300, level: nil, misses: 4) == 1800)
+    policy.adaptive = false
+    precondition(policy.interval(base: 300, level: nil, misses: 4) == 300)
+    policy.night = true
+    precondition(policy.quiet(23) && policy.quiet(0) && !policy.quiet(7))
+    policy.start = 7
+    precondition(!policy.quiet(7))
+    policy.end = 9
+    precondition(policy.quiet(8) && !policy.quiet(9))
+    var log = UsageLog()
+    var cal = Calendar(identifier: .gregorian)
+    cal.timeZone = TimeZone(secondsFromGMT: 0)!
+    let origin = Date(timeIntervalSince1970: 8 * 3600)
+    for i in 0..<3 {
+        let t = origin.addingTimeInterval(Double(i) * 86400)
+        log.update(connected: true, now: t)
+        log.update(connected: true, now: t + 660)
+        log.update(connected: false, now: t + 661)
+        let hour = log.usualHour(now: t + 700, calendar: cal)
+        precondition(i == 2 ? hour == 8 : hour == nil)
+    }
+}
+print("Adaptive refresh, sleep and habit checks passed")

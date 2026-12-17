@@ -49,6 +49,7 @@ private struct PlaybackView: View {
     @State private var index = 0
     @State private var playing = false
     @State private var speed = 1
+    @State private var offsets = [String]()
 
     var body: some View {
         let rows = report.trial.entries
@@ -87,6 +88,11 @@ private struct PlaybackView: View {
                         Button("\(rows[i].mode) · \(rows[i].ms / 1000) 秒") { playing = false; index = i }
                     }
                 }
+                Section("反复变化的字节") {
+                    if offsets.isEmpty { Text("暂无重复变化") }
+                    ForEach(offsets, id: \.self) { Text($0).monospacedDigit() }
+                    Text("格式为帧长 [从零开始的偏移]。只比较相同长度的相邻有效帧。").font(.caption)
+                }
                 Section("重新分析") {
                     Text(report.candidateMasks.isEmpty ? "没有稳定候选位" : report.candidateMasks.joined(separator: "、"))
                     Text("字节是相对首帧的异或值，橙色标出与上一条同长度广播的差异。电量由独立保留的电量区重算。回放不会影响真实读数。")
@@ -95,6 +101,7 @@ private struct PlaybackView: View {
             } else { Text("日志中没有事件。") }
         }
         .navigationTitle("实验回放")
+        .task { offsets = report.frequentOffsets() }
         .task(id: "\(playing)-\(speed)-\(index)") {
             guard playing, rows.indices.contains(index + 1) else { return }
             let i = index
@@ -125,6 +132,21 @@ struct LabView: View {
                 }
             }
             Section {
+                Text("本机自动保留最近 12 次已结束的有效实验。点选加入对比，左滑删除归档。").font(.caption)
+                if !recorder.archiveError.isEmpty { Text(recorder.archiveError) }
+                ForEach(recorder.archive, id: \.self) { url in
+                    let seconds = Double(url.deletingPathExtension().lastPathComponent) ?? 0
+                    Button(Date(timeIntervalSince1970: seconds).formatted()) {
+                        do {
+                            let item = try LabReport.read(Data(contentsOf: url))
+                            if !reports.contains(where: { $0.trial.started == item.trial.started }) { reports.append(item) }
+                            error = ""
+                        } catch { self.error = "归档读取失败" }
+                    }.disabled(reports.count >= 4)
+                    .swipeActions { Button("删除", role: .destructive) { recorder.removeSaved(url) } }
+                }
+            } header: { Text("本机归档") }
+            Section {
                 Button("导入实验日志") { importing = true }.disabled(reports.count >= 4)
                 if !error.isEmpty { Text(error).foregroundStyle(Theme.warning).font(.footnote) }
                 ForEach(reports.indices, id: \.self) { i in
@@ -140,6 +162,7 @@ struct LabView: View {
                 }
                 if reports.count >= 2 {
                     let masks = LabReport.common(reports)
+                    Text(LabReport.repeatScore(reports)).font(.footnote)
                     Text(masks.isEmpty ? "没有共同候选位，请检查型号和标记集合是否一致。" :
                          "共同候选位（需要复测）\n" + masks.joined(separator: "、"))
                         .font(.footnote)
@@ -174,7 +197,7 @@ struct LabView: View {
     }
 
     private func comparison(_ masks: [String]) -> String {
-        let rows = reports.map { "\($0.trial.started.formatted()) · \($0.trial.model) · \($0.trial.frames) 帧 · \($0.candidateMasks.joined(separator: " "))" }
-        return (["Galaxy Buds 实验对照"] + rows + ["共同候选位 " + (masks.isEmpty ? "无" : masks.joined(separator: " "))]).joined(separator: "\n")
+        let rows = reports.enumerated().map { i, r in "实验 \(i+1) · \(r.trial.frames) 帧 · \(r.candidateMasks.joined(separator: " "))" }
+        return (["Galaxy Buds 实验对照", LabReport.repeatScore(reports)] + rows + ["共同候选位 " + (masks.isEmpty ? "无" : masks.joined(separator: " "))]).joined(separator: "\n")
     }
 }

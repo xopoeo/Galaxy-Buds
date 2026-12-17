@@ -6,9 +6,42 @@ final class TrialRecorder: ObservableObject {
     private(set) var trial: ModeTrial?
     @Published private(set) var running = false
     @Published private(set) var count = 0
+    private static var folder: URL {
+        FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
+            .appendingPathComponent("TrialArchive", isDirectory: true)
+    }
+    @Published private(set) var archive: [URL] = []
+    @Published private(set) var archiveError = ""
+
+    private func readArchive() {
+        let urls = (try? FileManager.default.contentsOfDirectory(at: Self.folder, includingPropertiesForKeys: nil)) ?? []
+        archive = urls.filter { $0.pathExtension == "json" }.sorted { $0.lastPathComponent > $1.lastPathComponent }
+    }
+
+    func removeSaved(_ file: URL) {
+        guard archive.contains(file) else { return }
+        do {
+            try FileManager.default.removeItem(at: file)
+            archive.removeAll { $0 == file }
+        } catch { archiveError = "无法移除归档" }
+    }
+
+    private func archiveLatest() {
+        guard let trial, trial.frames > 0 else { return }
+        do {
+            let file = Self.folder.appendingPathComponent("\(Int(trial.started.timeIntervalSince1970)).json")
+            try FileManager.default.createDirectory(at: Self.folder, withIntermediateDirectories: true)
+            try export().write(to: file, options: [.atomic, .completeFileProtectionUntilFirstUserAuthentication])
+            archiveError = ""
+            readArchive()
+            for old in archive.dropFirst(12) { removeSaved(old) }
+        } catch { archiveError = "本次归档失败，仍可导出最近实验。" }
+    }
+
     private var savedAt = Date.distantPast
 
     init() {
+        readArchive()
         if let data = UserDefaults.standard.data(forKey: Self.key),
            let previous = try? JSONDecoder().decode(ModeTrial.self, from: data) {
             trial = previous
@@ -53,6 +86,7 @@ final class TrialRecorder: ObservableObject {
         guard running else { return }
         note(reason, background: background)
         running = false
+        archiveLatest()
     }
 
     func clear() {
