@@ -3,6 +3,8 @@ import SwiftUI
 /// 设置页：按用途分成几组卡片，和其他页面保持同一套样式。
 struct MoreView: View {
     @ObservedObject var bluetooth: BluetoothMonitor
+    @ObservedObject var updates: UpdateChecker
+    @Environment(\.openURL) private var openURL
 
     @AppStorage("screenMode") private var screenMode = "system"
     private let breakOptions = [30, 45, 60, 90]
@@ -42,8 +44,7 @@ struct MoreView: View {
                     group("刷新") { refreshRows }
                     group("工具") { toolRows }
                     group("高级") { advancedRows }
-                    Text("版本 \(DeviceInfo.appVersion)")
-                        .font(.footnote).foregroundStyle(.secondary).padding(.top, 4)
+                    group("关于") { updateRows }
                 }
                 .padding(.horizontal, 18).padding(.bottom, 28)
                 .frame(maxWidth: 580).frame(maxWidth: .infinity)
@@ -179,6 +180,45 @@ struct MoreView: View {
     private var advancedRows: some View {
         ToggleRow(title: "强制显示声音和功能页", subtitle: "耳机提供可写的控制通道时会自动显示。很多型号在 iPhone 上没有，打开仅用于测试。",
                   symbol: "slider.horizontal.3", isOn: $bluetooth.showControls)
+    }
+
+    @ViewBuilder private var updateRows: some View {
+        HStack(spacing: 14) {
+            Image(systemName: "number")
+                .font(.body.weight(.semibold)).foregroundStyle(Theme.accent2)
+                .frame(width: 34, height: 34)
+                .background(Color.white.opacity(0.08), in: RoundedRectangle(cornerRadius: 10, style: .continuous))
+            VStack(alignment: .leading, spacing: 2) {
+                Text("当前版本").font(.body)
+                Text(updates.currentVersion).font(.caption.monospaced()).foregroundStyle(.secondary)
+            }
+            Spacer(minLength: 8)
+            updateTrailing
+        }
+        if case let .available(release) = updates.state {
+            Button {
+                openURL(release.url)
+            } label: {
+                Label("前往下载 v\(release.version)", systemImage: "arrow.down.circle.fill")
+                    .frame(maxWidth: .infinity)
+            }
+            .buttonStyle(PillButtonStyle(prominent: true))
+        }
+    }
+
+    @ViewBuilder private var updateTrailing: some View {
+        switch updates.state {
+        case .checking:
+            ProgressView().controlSize(.small)
+        case .available(let release):
+            Text("有新版本 v\(release.version)").font(.caption.weight(.semibold)).foregroundStyle(Theme.good)
+        case .upToDate:
+            Text("已是最新").font(.caption).foregroundStyle(.secondary)
+        case .failed:
+            Button("重新检查") { Task { await updates.check() } }.font(.caption).buttonStyle(.plain).foregroundStyle(Theme.accent2)
+        case .idle:
+            Button("检查更新") { Task { await updates.check() } }.font(.caption).buttonStyle(.plain).foregroundStyle(Theme.accent2)
+        }
     }
 }
 

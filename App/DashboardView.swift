@@ -4,6 +4,7 @@ import SwiftUI
 /// 根视图：底部标签页。具体页面在 App/UI 下。
 struct DashboardView: View {
     @ObservedObject var bluetooth: BluetoothMonitor
+    @ObservedObject var updates: UpdateChecker
     @ObservedObject private var finder: FinderModel
     @Environment(\.scenePhase) private var scenePhase
     @AppStorage("screenMode") private var screenMode = "system"
@@ -13,8 +14,9 @@ struct DashboardView: View {
         case home, history, place, sound, features, more
     }
 
-    init(bluetooth: BluetoothMonitor) {
+    init(bluetooth: BluetoothMonitor, updates: UpdateChecker) {
         self.bluetooth = bluetooth
+        self.updates = updates
         _finder = ObservedObject(wrappedValue: bluetooth.finder)
     }
 
@@ -39,7 +41,7 @@ struct DashboardView: View {
                     .tabItem { Label("功能", systemImage: "square.grid.2x2") }
                     .tag(Tab.features)
             }
-            MoreView(bluetooth: bluetooth)
+            MoreView(bluetooth: bluetooth, updates: updates)
                 .tabItem { Label("设置", systemImage: "gearshape") }
                 .tag(Tab.more)
         }
