@@ -34,7 +34,7 @@ struct PowerDashboard: View {
         let minutes = max(0, Int(now.timeIntervalSince(session.start) / 60))
         let layout = size.isAccessibilitySize ? AnyLayout(VStackLayout(alignment: .leading)) : AnyLayout(HStackLayout())
         return layout {
-            metric("本次连接", String(format: "%d 小时 %02d 分", minutes / 60, minutes % 60))
+            metric("本次连接", minutes < 60 ? "\(minutes) 分钟" : String(format: "%d 小时 %02d 分", minutes / 60, minutes % 60))
             metric("已观测耗电", session.drainText ?? "等待采样")
         }
     }
@@ -54,14 +54,25 @@ struct PowerDashboard: View {
             if estimates.count == parts.count, let first = estimates.min(by: { $0.finish < $1.finish }) {
                 Label("预计剩余续航", systemImage: "hourglass").font(.subheadline).foregroundStyle(Theme.accent2)
                 Text(first.countdown(at: now))
-                    .font(.system(.largeTitle, design: .rounded, weight: .bold)).monospacedDigit()
+                    .font(.system(.title, design: .rounded, weight: .bold)).monospacedDigit()
                 Text("约 \(first.clock(at: now)) 耗尽 · \(first.basis)")
                     .font(.footnote).foregroundStyle(.secondary)
             } else {
                 Label("正在学习放电速度", systemImage: "chart.line.uptrend.xyaxis")
-                Text("连续使用约 20 分钟并收到多次电量变化后可估算续航。")
+                    .font(.subheadline.weight(.semibold)).foregroundStyle(Theme.accent2)
+                Text("连续使用约 20 分钟，电量多次变化后可估算。")
                     .font(.caption).foregroundStyle(.secondary)
             }
+        }
+        if parts.count > 1 && !estimates.isEmpty {
+            DisclosureGroup("分耳续航") {
+                ForEach(parts) { part in
+                    if let prediction = bluetooth.forecast(part, now: now) {
+                        LabeledContent(part.rawValue, value: "预计 \(prediction.clock(at: now)) 用尽")
+                            .monospacedDigit().padding(.top, 4)
+                    }
+                }
+            }.font(.footnote).tint(Theme.accent2)
         }
         ForEach(BatteryPart.allCases.filter { bluetooth.isCharging($0) }) { part in
             HStack {
@@ -99,7 +110,8 @@ struct RecentPowerChart: View {
     var body: some View {
         let start = now.addingTimeInterval(-3600)
         let samples = Array(history.samples.reversed().prefix(while: { $0.date >= start }).reversed())
-        if samples.count > 1 && samples.contains(where: { $0.left != nil || $0.right != nil }) {
+        let ears = [BatteryPart.left, .right].filter { part in samples.contains { $0.level(part) != nil } }
+        if samples.count > 1 && !ears.isEmpty {
             Button(action: openHistory) {
                 VStack(spacing: 12) {
                     HStack {
@@ -108,25 +120,61 @@ struct RecentPowerChart: View {
                         Text("电量历史").font(.footnote).foregroundStyle(Theme.accent2)
                         Image(systemName: "chevron.right").font(.caption).foregroundStyle(.secondary)
                     }
+                    HStack(spacing: 16) {
+                        ForEach(ears) { part in
+                            HStack(spacing: 5) {
+                                chartKey(part)
+                                Text(part.rawValue)
+                            }
+                        }
+                        Spacer(minLength: 0)
+                    }.font(.caption.weight(.medium)).foregroundStyle(.secondary)
                     Chart {
-                        ForEach([BatteryPart.left, .right]) { part in
+                        ForEach(ears) { part in
                             ForEach(samples, id: \.date) { row in
                                 if let value = row.level(part) {
                                     LineMark(x: .value("时间", row.date), y: .value("电量", value),
                                              series: .value("耳机", part.rawValue))
                                     .foregroundStyle(part == .left ? Theme.accent : Theme.accent2)
+                                    .lineStyle(stroke(part))
                                     .symbol(.circle)
-                                    .symbolSize(10)
+                                    .symbolSize(8)
                                 }
                             }
                         }
                     }
                     .chartXScale(domain: start...now)
                     .chartYScale(domain: 0...100)
-                    .chartYAxis { AxisMarks(values: [0, 50, 100]) }
-                    .frame(height: 85)
+                    .chartYAxis {
+                        AxisMarks(values: [0, 50, 100]) { mark in
+                            AxisGridLine(stroke: StrokeStyle(lineWidth: 0.5, dash: [3, 4]))
+                            AxisValueLabel {
+                                if let n = mark.as(Int.self) { Text("\(n)%") }
+                            }
+                        }
+                    }
+                    .chartXAxis(.hidden)
+                    .frame(height: 78)
+                    HStack {
+                        Text(start, style: .time)
+                        Spacer()
+                        Text("现在")
+                    }.font(.caption2).monospacedDigit().foregroundStyle(.secondary)
                 }.card()
             }.buttonStyle(.plain)
         }
+    }
+
+    private func stroke(_ part: BatteryPart) -> StrokeStyle {
+        StrokeStyle(lineWidth: 2, lineCap: .round, dash: part == .left ? [] : [4, 4])
+    }
+
+    private func chartKey(_ part: BatteryPart) -> some View {
+        Path { path in
+            path.move(to: CGPoint(x: 0, y: 2))
+            path.addLine(to: CGPoint(x: 20, y: 2))
+        }
+        .stroke(part == .left ? Theme.accent : Theme.accent2, style: stroke(part))
+        .frame(width: 20, height: 4)
     }
 }

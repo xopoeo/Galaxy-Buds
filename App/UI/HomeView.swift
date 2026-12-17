@@ -43,51 +43,9 @@ struct HomeView: View {
 
     var body: some View {
         NavigationStack {
-            ScrollView {
-                VStack(spacing: 14) {
-                    if tabletop {
-                        TimelineView(.periodic(from: .now, by: 60)) { tick in
-                            HStack(spacing: 24) {
-                                BudsImage(model: bluetooth.model, height: 116)
-                                VStack(spacing: 12) {
-                                    HStack {
-                                        ForEach(BatteryPart.allCases) { part in
-                                            BatteryRing(title: part.rawValue, symbol: part.icon, value: bluetooth.levels[part],
-                                                charging: bluetooth.isCharging(part), waiting: bluetooth.awaitingFresh, saving: bluetooth.saving)
-                                        }
-                                    }
-                                    if let date = bluetooth.lastReading {
-                                        Text("上次读取 " + date.formatted(date: .omitted, time: .shortened)).font(.caption)
-                                    }
-                                    estimates(tick.date)
-                                }
-                            }.card()
-                        }
-                    } else if simple {
-                        TimelineView(.periodic(from: .now, by: 60)) { tick in hero(at: tick.date) }
-                    } else {
-                        if !bluetooth.audioRouted, let ear = bluetooth.caseLearning.stalled,
-                           let date = bluetooth.lastReading, Date().timeIntervalSince(date) < 900,
-                           !bluetooth.awaitingFresh, bluetooth.state == .poweredOn {
-                            Label("请检查\(ear.rawValue)是否放好。另一侧正在补电，这一侧未见上升。", systemImage: "exclamationmark.triangle")
-                                .font(.footnote).foregroundStyle(Theme.warning).card()
-                        }
-                        TimelineView(.periodic(from: .now, by: 30)) { tick in
-                            VStack(spacing: 14) {
-                                ForEach(HomeLayout.shared.order.filter { !HomeLayout.shared.hidden.contains($0) }) { block in
-                                    module(block, now: tick.date)
-                                }
-                            }
-                        }
-                        footer
-                    }
-                }
-                .padding(.horizontal, 18).padding(.top, 8).padding(.bottom, 24)
-                .frame(maxWidth: tabletop ? 850 : 580).frame(maxWidth: .infinity)
-            }
-            // 顶部栏固定，内容在它下面滚动。
-            .safeAreaInset(edge: .top, spacing: 0) {
+            VStack(spacing: 0) {
                 TimelineView(.periodic(from: .now, by: 30)) { _ in header }
+                dashboardScroll
             }
             .screen(home: true)
             .onChange(of: bluetooth.lastReading) { old, new in
@@ -99,6 +57,51 @@ struct HomeView: View {
                 old && !new && !bluetooth.levels.isEmpty
             }
             .toolbar(.hidden, for: .navigationBar)
+        }
+    }
+
+    private var dashboardScroll: some View {
+        ScrollView {
+            VStack(spacing: 14) {
+                if tabletop {
+                    TimelineView(.periodic(from: .now, by: 60)) { tick in
+                        HStack(spacing: 24) {
+                            BudsImage(model: bluetooth.model, height: 116)
+                            VStack(spacing: 12) {
+                                HStack {
+                                    ForEach(BatteryPart.allCases) { part in
+                                        BatteryRing(title: part.rawValue, symbol: part.icon, value: bluetooth.levels[part],
+                                            charging: bluetooth.isCharging(part), waiting: bluetooth.awaitingFresh, saving: bluetooth.saving)
+                                    }
+                                }
+                                if let date = bluetooth.lastReading {
+                                    Text("上次读取 " + date.formatted(date: .omitted, time: .shortened)).font(.caption)
+                                }
+                                estimates(tick.date)
+                            }
+                        }.card()
+                    }
+                } else if simple {
+                    TimelineView(.periodic(from: .now, by: 60)) { tick in hero(at: tick.date) }
+                } else {
+                    if !bluetooth.audioRouted, let ear = bluetooth.caseLearning.stalled,
+                       let date = bluetooth.lastReading, Date().timeIntervalSince(date) < 900,
+                       !bluetooth.awaitingFresh, bluetooth.state == .poweredOn {
+                        Label("请检查\(ear.rawValue)是否放好。另一侧正在补电，这一侧未见上升。", systemImage: "exclamationmark.triangle")
+                            .font(.footnote).foregroundStyle(Theme.warning).card()
+                    }
+                    TimelineView(.periodic(from: .now, by: 30)) { tick in
+                        VStack(spacing: 14) {
+                            ForEach(HomeLayout.shared.order.filter { !HomeLayout.shared.hidden.contains($0) }) { block in
+                                module(block, now: tick.date)
+                            }
+                        }
+                    }
+                    footer
+                }
+            }
+            .padding(.horizontal, 18).padding(.top, 4).padding(.bottom, 24)
+            .frame(maxWidth: tabletop ? 850 : 580).frame(maxWidth: .infinity)
         }
     }
 
@@ -122,29 +125,53 @@ struct HomeView: View {
     // MARK: 顶部（固定）
 
     private var header: some View {
-        HStack(spacing: 12) {
-            VStack(alignment: .leading, spacing: 6) {
-                Text(bluetooth.localName).font(.system(.largeTitle, design: .rounded, weight: .bold)).lineLimit(1).minimumScaleFactor(0.6)
-                StatusPill(
-                    text: bluetooth.state == .poweredOn ? bluetooth.connectionSummary : bluetooth.radioStatus,
-                    color: bluetooth.state == .poweredOn && bluetooth.audioRouted ? Theme.good : .secondary,
-                    busy: bluetooth.refreshing || bluetooth.reading
-                )
+        let status = bluetooth.state == .poweredOn ? bluetooth.connectionSummary : bluetooth.radioStatus
+        let connected = bluetooth.state == .poweredOn && bluetooth.audioRouted
+        let busy = bluetooth.refreshing || bluetooth.reading
+        let title = Text(bluetooth.localName)
+            .font(.system(.headline, design: .rounded, weight: .bold))
+            .lineLimit(1)
+        let connection = HStack(spacing: 5) {
+            Circle().fill(connected ? Theme.good : Color.secondary).frame(width: 6, height: 6)
+            Text(status).font(.caption.weight(.medium)).foregroundStyle(.secondary).lineLimit(1)
+        }
+
+        return HStack(spacing: 8) {
+            ViewThatFits(in: .horizontal) {
+                HStack(spacing: 10) {
+                    title
+                    connection
+                }.fixedSize(horizontal: true, vertical: false)
+                VStack(alignment: .leading, spacing: 2) {
+                    title
+                    connection
+                }
             }
-            Spacer()
-            if bluetooth.saving { Image(systemName: "leaf.fill").foregroundStyle(Theme.good).accessibilityLabel("节能中") }
+            .accessibilityElement(children: .combine)
+            Spacer(minLength: 0)
+            if bluetooth.saving {
+                Image(systemName: "leaf.fill").font(.footnote)
+                    .foregroundStyle(Theme.good).accessibilityLabel("节能中")
+            }
             Button(action: bluetooth.manualRefresh) {
-                Image(systemName: "arrow.clockwise").font(.headline).frame(width: 42, height: 42)
-                    .background(Color.primary.opacity(0.10), in: Circle())
+                ZStack {
+                    Circle().fill(Color.primary.opacity(0.08)).frame(width: 32, height: 32)
+                    if busy {
+                        ProgressView().controlSize(.small)
+                    } else {
+                        Image(systemName: "arrow.clockwise").font(.subheadline.weight(.semibold))
+                    }
+                }
+                .frame(width: 44, height: 44)
+                .contentShape(Rectangle())
             }
             .buttonStyle(.plain)
             .disabled(bluetooth.state != .poweredOn || bluetooth.reading || bluetooth.link == .closing)
-            .accessibilityLabel("刷新电量")
+            .accessibilityLabel(busy ? "正在刷新电量" : "刷新电量")
         }
-        .padding(.horizontal, 18).padding(.vertical, 10)
+        .padding(.leading, 18).padding(.trailing, 12)
+        .frame(maxWidth: tabletop ? 850 : 580)
         .frame(maxWidth: .infinity)
-        .background { if screenMode == "oled" { Color.black } else { Rectangle().fill(.bar) } }
-        .overlay(alignment: .bottom) { Divider().overlay(Color.white.opacity(0.06)) }
     }
 
     // MARK: 电量
@@ -156,24 +183,33 @@ struct HomeView: View {
             && (age.map { $0 >= 900 || $0 < 0 || bluetooth.state != .poweredOn } ?? false)
         let left = bluetooth.levels[.left]
         let right = bluetooth.levels[.right]
-        return VStack(spacing: 18) {
-            HStack(spacing: 6) {
-                Image(systemName: stale ? "clock.badge.exclamationmark" : "clock")
-                if bluetooth.awaitingFresh {
-                    Text("正在读取新的电量…")
-                } else if let date = bluetooth.lastReading {
-                    Text(stale ? "上次读数" : "最近更新")
-                    Text(date, style: .relative)
-                } else {
-                    Text("等待电量广播")
+        let waiting = bluetooth.awaitingFresh || (bluetooth.refreshing && bluetooth.levels.isEmpty)
+        return VStack(spacing: 12) {
+            let line = textSize.isAccessibilitySize ? AnyLayout(VStackLayout(alignment: .leading, spacing: 4)) : AnyLayout(HStackLayout(spacing: 8))
+            line {
+                Text("耳机电量").font(.headline)
+                if !textSize.isAccessibilitySize { Spacer(minLength: 0) }
+                Group {
+                    if waiting {
+                        Text("正在读取…")
+                    } else if bluetooth.levels.isEmpty {
+                        Text("暂未读到电量")
+                    } else if let date = bluetooth.lastReading {
+                        HStack(spacing: 4) {
+                            Image(systemName: stale ? "clock.badge.exclamationmark" : "clock")
+                            Text(stale ? "上次读取" : "更新于")
+                            Text(date.formatted(date: Calendar.current.isDate(date, inSameDayAs: now) ? .omitted : .abbreviated,
+                                                time: .shortened)).monospacedDigit()
+                        }
+                    }
                 }
-                Spacer(minLength: 0)
+                .font(.caption.weight(.medium))
+                .foregroundStyle(stale ? Theme.warning : Color.secondary)
+                .accessibilityElement(children: .combine)
             }
-            .font(.caption.weight(.medium))
-            .foregroundStyle(stale ? Theme.warning : Color.secondary)
-            .accessibilityElement(children: .combine)
+            .frame(maxWidth: .infinity, alignment: .leading)
 
-            BudsImage(model: bluetooth.model, height: 108)
+            BudsImage(model: bluetooth.model, height: simple ? 76 : 88)
                 .phaseAnimator([false, true], trigger: reveal) { image, lifted in
                     image.scaleEffect(lifted ? 1.07 : 1).offset(y: lifted ? -8 : 0)
                 } animation: { _ in .easeInOut(duration: 0.42) }
@@ -184,53 +220,47 @@ struct HomeView: View {
                 }
                 .accessibilityHidden(true)
 
-            let earbuds = textSize.isAccessibilitySize ? AnyLayout(VStackLayout(spacing: 16)) : AnyLayout(HStackLayout(alignment: .top, spacing: 16))
+            let earbuds = textSize.isAccessibilitySize ? AnyLayout(VStackLayout(spacing: 16)) : AnyLayout(HStackLayout(alignment: .top, spacing: 12))
             earbuds {
                 ForEach(BatteryPart.allCases) { part in
                     BatteryRing(title: part.rawValue, symbol: part.icon, value: bluetooth.levels[part],
-                                source: stale ? "上次读数" : nil,
                                 tint: part == .left ? Theme.accent : (part == .right ? Theme.accent2 : Theme.good),
                                 charging: !stale && bluetooth.isCharging(part),
-                                waiting: bluetooth.awaitingFresh, saving: bluetooth.saving)
+                                waiting: waiting, saving: bluetooth.saving)
                 }
             }
             .opacity(stale ? 0.65 : 1)
-            if stale {
-                Label(bluetooth.state == .poweredOn ? "开盒后点右上角刷新电量。" : bluetooth.radioStatus,
-                      systemImage: "arrow.clockwise")
-                    .font(.footnote).foregroundStyle(Theme.warning)
-            } else if left != nil || right != nil {
-                VStack(spacing: 6) {
-                    if let left, let right {
-                        let gap = abs(left - right)
+            if !waiting {
+                if stale || bluetooth.levels.isEmpty {
+                    Label(bluetooth.state == .poweredOn ? "打开充电盒，轻点右上角刷新" : bluetooth.radioStatus,
+                          systemImage: "info.circle")
+                        .font(.footnote).foregroundStyle(stale ? Theme.warning : Color.secondary)
+                } else {
+                    if let left, let right, abs(left - right) >= 15 {
                         let lower = left < right ? "左耳" : "右耳"
-                        if gap >= 15, bluetooth.audioRouted {
-                            Text(left < right ? "单耳使用时建议先用右耳，让左耳补电" : "单耳使用时建议先用左耳，让右耳补电")
-                                .foregroundStyle(Theme.accent)
-                        }
-                        Label(gap == 0 ? "双耳电量相同" : "\(lower)低 \(gap) 个百分点",
-                              systemImage: "arrow.left.and.right")
-                            .foregroundStyle(gap >= 15 ? Theme.warning : Color.secondary)
+                        let other = left < right ? "右耳" : "左耳"
+                        let tip = bluetooth.audioRouted ? "，可先用\(other)" : ""
+                        Label("\(lower)低 \(abs(left - right)) 个百分点\(tip)", systemImage: "arrow.left.and.right")
+                            .font(.footnote.weight(.medium)).foregroundStyle(Theme.warning)
                     }
+                    if simple || HomeLayout.shared.hidden.contains(.power) { estimates(now) }
                 }
-                .font(.footnote.weight(.medium)).monospacedDigit()
             }
-            if !stale { estimates(now) }
-        }.card()
-        .overlay(LinearGradient(colors: [Theme.accent.opacity(0.13), Theme.accent2.opacity(0.03)],
-                                    startPoint: .topLeading, endPoint: .bottomTrailing)
-            .opacity(screenMode == "oled" ? 0 : 1).clipShape(RoundedRectangle(cornerRadius: 26)).allowsHitTesting(false))
+        }.card(padding: 16)
     }
 
-    private func estimates(_ now: Date) -> some View {
-        let parts = BatteryPart.allCases.compactMap { part -> String? in
-            guard let value = bluetooth.forecast(part, now: now) else { return nil }
-            let time = value.finish.formatted(date: .omitted, time: .shortened)
-            let action = bluetooth.isCharging(part) ? "充满" : "用尽"
-            return "\(part.rawValue)约 \(time) \(action)"
+    @ViewBuilder private func estimates(_ now: Date) -> some View {
+        let parts = BatteryPart.allCases.filter { bluetooth.forecast($0, now: now) != nil }
+        if !parts.isEmpty {
+            VStack(spacing: 6) {
+                ForEach(parts) { part in
+                    if let value = bluetooth.forecast(part, now: now) {
+                        let action = bluetooth.isCharging(part) ? "充满" : "用尽"
+                        LabeledContent(part.rawValue, value: "预计 \(value.clock(at: now)) \(action)")
+                    }
+                }
+            }.font(.caption).monospacedDigit().foregroundStyle(.secondary)
         }
-        return Text(parts.joined(separator: "  ·  ")).font(.caption).foregroundStyle(.secondary)
-            .frame(height: parts.isEmpty ? 0 : nil)
     }
 
     // MARK: 噪声控制
@@ -272,7 +302,9 @@ struct HomeView: View {
 
     private var footer: some View {
         VStack(alignment: .leading, spacing: 8) {
-            if bluetooth.state == .poweredOn || bluetooth.lastReading == nil { Text(bluetooth.status) }
+            if bluetooth.state == .poweredOn && !bluetooth.refreshing && (bluetooth.levels.isEmpty || bluetooth.link != .idle || bluetooth.probing) {
+                Text(bluetooth.status)
+            }
             if bluetooth.state == .unauthorized {
                 Button("打开系统设置") {
                     if let url = URL(string: UIApplication.openSettingsURLString) { openURL(url) }

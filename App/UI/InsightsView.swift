@@ -15,15 +15,45 @@ struct TripCard: View {
         fresh ? bluetooth.trip(hours: hours, now: now) : nil
     }
 
+    @AppStorage("tripExpanded") private var expanded = false
+
+    private var summary: String {
+        guard let plan else { return fresh ? "等待更多样本" : "需刷新电量" }
+        return plan.shortfall == 0 ? "预计够用" : "还差 \(plan.shortfall) 分钟"
+    }
+
     var body: some View {
-        VStack(alignment: .leading, spacing: 12) {
-            Label("出行电量检查", systemImage: "suitcase.fill").font(.headline)
+        DisclosureGroup(isExpanded: $expanded) {
+            details.padding(.top, 10)
+        } label: {
+            ViewThatFits(in: .horizontal) {
+                HStack(spacing: 10) {
+                    Label("出行检查", systemImage: "suitcase").font(.headline).fixedSize()
+                    Spacer(minLength: 0)
+                    result.fixedSize()
+                }
+                VStack(alignment: .leading, spacing: 5) {
+                    Label("出行检查", systemImage: "suitcase").font(.headline)
+                    result
+                }
+            }
+            .frame(minHeight: 44)
+        }
+        .tint(Theme.accent2)
+        .card(padding: 14)
+    }
+
+    private var result: some View {
+        Text("\(hours) 小时 · \(summary)")
+            .font(.footnote.weight(.medium)).monospacedDigit()
+            .foregroundStyle(plan == nil ? Color.secondary : (plan?.shortfall == 0 ? Theme.good : Theme.warning))
+    }
+
+    private var details: some View {
+        VStack(alignment: .leading, spacing: 10) {
             Stepper("计划使用 \(hours) 小时", value: $hours, in: 1...8)
             if let plan {
                 let enough = plan.shortfall == 0
-                Label(enough ? "预计够用" : "预计还差 \(plan.shortfall) 分钟",
-                      systemImage: enough ? "checkmark.circle.fill" : "clock.badge.exclamationmark")
-                    .font(.title3.bold()).foregroundStyle(enough ? Theme.good : Theme.warning)
                 ProgressView(value: min(1.0, Double(plan.available) / Double(hours * 60)))
                     .tint(enough ? Theme.good : Theme.warning)
                 Text("双耳预计可用 \(plan.available / 60) 小时 \(plan.available % 60) 分钟")
@@ -45,7 +75,7 @@ struct TripCard: View {
                 Text("充电盒续充次数需要至少两段双耳同时充电、盒电量下降的完整记录。")
                     .foregroundStyle(.secondary)
             }
-        }.font(.footnote).card()
+        }.font(.footnote)
     }
 }
 

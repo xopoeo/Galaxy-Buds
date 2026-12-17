@@ -59,52 +59,33 @@ struct BatteryRing: View {
                         .animation(reduceMotion || saving ? nil : .smooth, value: value)
                         .modifier(ChargingPulse(enabled: charging && !reduceMotion && !saving))
                 }
-                VStack(spacing: 2) {
-                    Image(systemName: charging ? "bolt.fill" : symbol).font(.caption2)
-                        .foregroundStyle(charging ? Theme.accent2 : .secondary)
-                    if value == nil, waiting {
-                        ProgressView().controlSize(.small)
-                    } else {
-                        Text(value.map { "\($0)%" } ?? "--")
-                            .font(.system(.title3, design: .rounded, weight: .bold)).monospacedDigit()
-                            .lineLimit(1).minimumScaleFactor(0.5).padding(.horizontal, 6)
-                            .contentTransition(.numericText())
+                if let value {
+                    HStack(alignment: .firstTextBaseline, spacing: 1) {
+                        Text("\(value)").font(.system(.title2, design: .rounded, weight: .bold))
+                        Text("%").font(.caption.bold()).foregroundStyle(.secondary)
                     }
+                    .monospacedDigit().lineLimit(1).minimumScaleFactor(0.55)
+                    .padding(.horizontal, 8)
+                    .contentTransition(.numericText())
+                } else {
+                    Text("—").font(.title3.weight(.medium)).foregroundStyle(.secondary)
                 }
             }
             .aspectRatio(1, contentMode: .fit)
-            .frame(maxWidth: 98)
-            VStack(spacing: 2) {
+            .frame(maxWidth: 90)
+            HStack(spacing: 4) {
+                Image(systemName: charging ? "bolt.fill" : symbol)
+                    .font(.caption2).foregroundStyle(charging ? Theme.good : Color.secondary)
+                    .accessibilityHidden(true)
                 Text(title).font(.footnote.weight(.medium))
-                if value == nil || charging || source != nil {
-                    Text(value == nil ? (waiting ? "读取中" : "暂无读数") : (charging ? "充电中" : (source ?? "")))
-                        .font(.caption2).foregroundStyle(charging ? Theme.accent2 : .secondary)
-                }
+            }
+            if charging || source != nil || (value == nil && !waiting) {
+                Text(charging ? "充电中" : (source ?? "暂无读数"))
+                    .font(.caption2).foregroundStyle(charging ? Theme.good : Color.secondary)
             }
         }
         .frame(maxWidth: .infinity)
         .accessibilityElement(children: .combine)
-    }
-}
-
-// MARK: 状态胶囊
-
-struct StatusPill: View {
-    let text: String
-    var color: Color = Theme.accent2
-    var busy = false
-
-    var body: some View {
-        HStack(spacing: 6) {
-            if busy {
-                ProgressView().controlSize(.mini)
-            } else {
-                Circle().fill(color).frame(width: 7, height: 7)
-            }
-            Text(text).font(.footnote.weight(.medium)).lineLimit(1)
-        }
-        .padding(.horizontal, 12).padding(.vertical, 6)
-        .background(Color.primary.opacity(0.08), in: Capsule())
     }
 }
 
