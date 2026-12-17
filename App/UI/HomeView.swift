@@ -16,6 +16,7 @@ extension BluetoothMonitor {
 struct HomeView: View {
     @ObservedObject var bluetooth: BluetoothMonitor
     let openHistory: () -> Void
+    @AppStorage("screenMode") private var screenMode = "system"
     @AppStorage("simple17") private var simple = false
     @AppStorage("desk17") private var desk = true
     @Environment(\.verticalSizeClass) private var vertical
@@ -88,7 +89,7 @@ struct HomeView: View {
             .safeAreaInset(edge: .top, spacing: 0) {
                 TimelineView(.periodic(from: .now, by: 30)) { _ in header }
             }
-            .screen()
+            .screen(home: true)
             .onChange(of: bluetooth.lastReading) { old, new in
                 guard !reduce, !bluetooth.saving, let new,
                       new.timeIntervalSince(old ?? .distantPast) >= 300 else { return }
@@ -123,7 +124,7 @@ struct HomeView: View {
     private var header: some View {
         HStack(spacing: 12) {
             VStack(alignment: .leading, spacing: 6) {
-                Text(bluetooth.displayName).font(.system(.largeTitle, design: .rounded, weight: .bold)).lineLimit(1).minimumScaleFactor(0.6)
+                Text(bluetooth.localName).font(.system(.largeTitle, design: .rounded, weight: .bold)).lineLimit(1).minimumScaleFactor(0.6)
                 StatusPill(
                     text: bluetooth.state == .poweredOn ? bluetooth.connectionSummary : bluetooth.radioStatus,
                     color: bluetooth.state == .poweredOn && bluetooth.audioRouted ? Theme.good : .secondary,
@@ -142,7 +143,7 @@ struct HomeView: View {
         }
         .padding(.horizontal, 18).padding(.vertical, 10)
         .frame(maxWidth: .infinity)
-        .background(.bar)
+        .background { if screenMode == "oled" { Color.black } else { Rectangle().fill(.bar) } }
         .overlay(alignment: .bottom) { Divider().overlay(Color.white.opacity(0.06)) }
     }
 
@@ -178,7 +179,7 @@ struct HomeView: View {
                 } animation: { _ in .easeInOut(duration: 0.42) }
                 .frame(maxWidth: .infinity)
                 .background {
-                    Ellipse().fill(RadialGradient(colors: [Theme.accent2.opacity(0.15), .clear],
+                    Ellipse().fill(RadialGradient(colors: [Theme.accent2.opacity(screenMode == "oled" ? 0 : 0.15), .clear],
                                                    center: .center, startRadius: 0, endRadius: 138))
                 }
                 .accessibilityHidden(true)
@@ -218,7 +219,7 @@ struct HomeView: View {
         }.card()
         .overlay(LinearGradient(colors: [Theme.accent.opacity(0.13), Theme.accent2.opacity(0.03)],
                                     startPoint: .topLeading, endPoint: .bottomTrailing)
-            .clipShape(RoundedRectangle(cornerRadius: 26)).allowsHitTesting(false))
+            .opacity(screenMode == "oled" ? 0 : 1).clipShape(RoundedRectangle(cornerRadius: 26)).allowsHitTesting(false))
     }
 
     private func estimates(_ now: Date) -> some View {

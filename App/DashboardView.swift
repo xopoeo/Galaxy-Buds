@@ -55,6 +55,7 @@ struct DashboardView: View {
             }
         }
         .tint(Theme.accent)
+        .modifier(BoxOverlay(bt: bluetooth))
         .preferredColorScheme(screenMode == "system" ? nil : (screenMode == "light" ? .light : .dark))
         .onReceive(NotificationCenter.default.publisher(for: AVAudioSession.routeChangeNotification).receive(on: RunLoop.main)) { _ in
             bluetooth.updateAudioRoute()

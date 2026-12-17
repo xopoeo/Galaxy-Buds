@@ -530,3 +530,19 @@ do {
     }
 }
 print("Adaptive refresh, sleep and habit checks passed")
+
+do {
+    var gate = BoxNoticeGate()
+    let now = Date(timeIntervalSince1970: 1000)
+    precondition(!gate.observe(box: 50, now: now, eligible: false))
+    precondition(!gate.observe(box: nil, now: now, eligible: true))
+    precondition(gate.observe(box: 50, now: now, eligible: true))
+    precondition(!gate.observe(box: 50, now: now + 1, eligible: true))
+    gate.missedBox()
+    precondition(!gate.observe(box: 50, now: now + 299, eligible: true))
+    precondition(gate.observe(box: 50, now: now + 300, eligible: true))
+    precondition(!gate.observe(box: 49, now: now + 901, eligible: true))
+    precondition(LowMessage.render("{部位}还剩{电量}", part: .right, level: 18) == "右耳还剩18%")
+    precondition(LowMessage.render(" ", part: .chargingCase, level: 5) == "充电盒只剩 5%，请尽快充电。")
+}
+print("Box notice and low battery template checks passed")

@@ -105,7 +105,7 @@ final class BatteryAlerts {
 
             if level <= threshold, !charging {
                 if lowNotified.insert(part).inserted {
-                    post(title: "\(part.rawValue)电量低", body: "\(part.rawValue)只剩 \(level)%，请尽快充电。", id: "low-\(part.rawValue)")
+                    post(title: "\(part.rawValue)电量低", body: LowMessage.render(UserDefaults.standard.string(forKey: "lowText18") ?? "", part: part, level: level), id: "low-\(part.rawValue)")
                     log("低电量提醒：\(part.rawValue) \(level)%")
                 }
             } else if level > threshold + 5 || charging {

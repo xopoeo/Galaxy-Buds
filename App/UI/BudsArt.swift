@@ -8,15 +8,17 @@ struct BudsImage: View {
     var height: CGFloat = 80
 
     var body: some View {
-        if let name = model.imageName, UIImage(named: name) != nil {
-            Image(name)
-                .resizable().scaledToFit()
-                .frame(height: height)
-                .shadow(color: Theme.accent.opacity(0.35), radius: height * 0.2, y: height * 0.06)
-        } else {
-            BudsArt(style: model.style, size: height * 0.85)
-                .frame(height: height)
-        }
+        Group {
+            if let name = model.imageName, UIImage(named: name) != nil {
+                Image(name)
+                    .resizable().scaledToFit()
+                    .frame(height: height)
+                    .shadow(color: Theme.accent.opacity(0.35), radius: height * 0.2, y: height * 0.06)
+            } else {
+                BudsArt(style: model.style, size: height * 0.85)
+                    .frame(height: height)
+            }
+        }.modifier(ProductColor())
     }
 }
 

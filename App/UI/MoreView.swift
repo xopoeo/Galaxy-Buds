@@ -27,8 +27,12 @@ struct MoreView: View {
                             Text("跟随系统").tag("system")
                             Text("浅色").tag("light")
                             Text("深色").tag("dark")
+                            Text("纯黑").tag("oled")
                         }.pickerStyle(.segmented)
                         PalettePicker()
+                        NavigationLink { PersonalView(bt: bluetooth) } label: {
+                            NavLabel(title: "高级个性化", subtitle: "名称、玻璃、背景、电量环、弹窗与提醒", symbol: "paintpalette.fill")
+                        }.buttonStyle(.plain)
                         NavigationLink { LayoutEditor() } label: {
                             NavLabel(title: "自定义首页", subtitle: "拖动排序或隐藏卡片", symbol: "rectangle.3.group")
                         }.buttonStyle(.plain)
@@ -60,7 +64,7 @@ struct MoreView: View {
         HStack(spacing: 16) {
             BudsImage(model: bluetooth.model, height: 48).frame(width: 96).accessibilityHidden(true)
             VStack(alignment: .leading, spacing: 4) {
-                Text(bluetooth.displayName).font(.headline)
+                Text(bluetooth.localName).font(.headline)
                 Text(bluetooth.model == .unknown ? "型号自动识别中，连接或收到广播后显示" : "型号已自动识别")
                     .font(.footnote).foregroundStyle(.secondary)
             }

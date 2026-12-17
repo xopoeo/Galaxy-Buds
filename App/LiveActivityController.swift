@@ -38,7 +38,8 @@ final class LiveActivityController {
         if !force, let lastState, lastState.sameValues(as: state),
            now.timeIntervalSince(lastUpdate) < 600 { return }
 
-        let content = ActivityContent(state: state, staleDate: now.addingTimeInterval(900))
+        let expiry = now.addingTimeInterval(900)
+        let content = ActivityContent(state: state, staleDate: min(expiry, state.estimatedEnd ?? expiry))
         lastState = state
         lastUpdate = now
 

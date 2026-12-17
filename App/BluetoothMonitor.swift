@@ -578,6 +578,8 @@ final class BluetoothMonitor: NSObject, ObservableObject {
         log(audioRouted ? "耳机已连接" : "耳机已断开", selectedID)
         syncUsage()
         scheduleRefresh()
+        if !audioRouted, liveActivityEnabled, liveActivity.active, let lastReading,
+           Date().timeIntervalSince(lastReading) < 900 { syncLiveActivity() }
         if audioRouted, foreground, !saving, !scanning, !checkingRoute { refresh() }
     }
 
@@ -759,7 +761,14 @@ final class BluetoothMonitor: NSObject, ObservableObject {
     }
 
     /// 显示名称：识别出型号用型号名，否则用通用名称。
+    @Published private(set) var boxNotice = 0
+    private var boxGate = BoxNoticeGate()
+    private var receivedBox = false
     var displayName: String { model == .unknown ? "Galaxy Buds" : model.name }
+    var localName: String {
+        let name = AppearanceSettings.shared.nickname.trimmingCharacters(in: .whitespacesAndNewlines)
+        return name.isEmpty ? displayName : name
+    }
 
     /// “声音”和“功能”页是否显示：手动打开，或者已经发现可写的控制通道（说明这副耳机在 iPhone 上可控）。
     var controlsVisible: Bool { showControls || control != nil }
@@ -1028,6 +1037,7 @@ final class BluetoothMonitor: NSObject, ObservableObject {
         guard foreground, !recorder.running else { return }
         stopScan()
         startupScan = startup
+        receivedBox = false
         earlyStopScheduled = false
         regularScan = true
         scanStarted = Date()
@@ -1059,6 +1069,7 @@ final class BluetoothMonitor: NSObject, ObservableObject {
                 self.lastRefreshEnd = Date()
             }
             if self.clearsStaleOnFinish || self.startupScan {
+                if !self.receivedBox && !self.probing { self.boxGate.missedBox() }
                 self.misses = self.broadcastLevels.isEmpty && self.values.isEmpty ? min(4, self.misses + 1) : 0
                 self.scheduleRefresh()
             }
@@ -1156,6 +1167,7 @@ final class BluetoothMonitor: NSObject, ObservableObject {
 
     private func select(_ candidate: NearbyDevice) {
         guard selectedID != candidate.id else { return }
+        boxGate = BoxNoticeGate()
         if selectedID != nil {
             misses = 0
             cancelAdvice("habitCharge")
@@ -1214,6 +1226,11 @@ final class BluetoothMonitor: NSObject, ObservableObject {
             trackCharge(entry.part, level: level, flagged: flagged, decoded: decoded)
         }
         updateLevels()
+        let normal = foreground && !probing && !recorder.running && (clearsStaleOnFinish || startupScan)
+        if normal && broadcastLevels[.chargingCase] != nil { receivedBox = true }
+        if boxGate.observe(box: broadcastLevels[.chargingCase], now: Date(), eligible: normal) {
+            boxNotice += 1
+        }
         if link == .idle, !broadcastLevels.isEmpty {
             let message = "已从耳机的 BLE 广播读取电量。"
             if status != message { status = message }
@@ -1323,9 +1340,9 @@ final class BluetoothMonitor: NSObject, ObservableObject {
         if !current.isEmpty, awaitingFresh { awaitingFresh = false }
         if !current.isEmpty {
             if foreground, !recorder.running, scheduledRefresh == nil { scheduleRefresh() }
-            syncLiveActivity()
             syncUsage(current)
             recordHistory(current)
+            syncLiveActivity()
             evaluateAlerts()
             if energy.forgotten && (isCharging(.left) || isCharging(.right)) { cancelAdvice("forgotten") }
             if energy.habit && alertsEnabled {
@@ -1447,12 +1464,17 @@ final class BluetoothMonitor: NSObject, ObservableObject {
     }
 
     private func syncLiveActivity(force: Bool = false) {
+        let now = Date()
+        let finish = [BatteryPart.left, .right].compactMap { part -> Date? in
+            guard audioRouted, !isCharging(part) else { return nil }
+            return forecast(part, now: now)?.finish
+        }.min()
         let state = BatteryActivityAttributes.ContentState(
-            left: levels[.left], right: levels[.right], box: levels[.chargingCase], date: Date(),
+            left: levels[.left], right: levels[.right], box: levels[.chargingCase], date: lastReading ?? now,
             leftCharging: levels[.left] == nil ? nil : isCharging(.left),
             rightCharging: levels[.right] == nil ? nil : isCharging(.right),
             boxCharging: levels[.chargingCase] == nil ? nil : isCharging(.chargingCase),
-            deviceName: displayName
+            deviceName: displayName, estimatedEnd: finish
         )
         liveActivity.sync(enabled: liveActivityEnabled, state: state, force: force) { [weak self] message in
             self?.log("实时活动", nil, ["信息": message])

@@ -5,6 +5,9 @@ import WidgetKit
 
 @Observable final class AppearanceSettings {
     static let shared = AppearanceSettings()
+    var nickname = UserDefaults.standard.string(forKey: "nickname18") ?? "" {
+        didSet { UserDefaults.standard.set(nickname, forKey: "nickname18") }
+    }
     var palette = BudsPalette(rawValue: UserDefaults.standard.string(forKey: "appearancePalette") ?? "") ?? .ice {
         didSet {
             UserDefaults.standard.set(palette.rawValue, forKey: "appearancePalette")
@@ -86,6 +89,26 @@ enum Theme {
 }
 
 struct AppBackground: View {
+    var home = false
+    @AppStorage("screenMode") private var mode = "system"
+    @AppStorage("wallShade18") private var shade = 0.55
+    @Environment(\.colorScheme) private var scheme
+
+    var body: some View {
+        Group {
+            if mode == "oled" { Color.black }
+            else if home, let picture = Wallpaper.shared.image {
+                GeometryReader { proxy in
+                    Image(uiImage: picture).resizable().scaledToFill()
+                        .frame(width: proxy.size.width, height: proxy.size.height)
+                        .clipped().overlay((scheme == .dark ? Color.black : Color.white).opacity(shade))
+                }
+            } else { GradientBackdrop() }
+        }.ignoresSafeArea().allowsHitTesting(false).accessibilityHidden(true)
+    }
+}
+
+private struct GradientBackdrop: View {
     @Environment(\.colorScheme) private var scheme
     var body: some View {
         ZStack {
@@ -107,13 +130,12 @@ extension View {
     func card(padding: CGFloat = 18) -> some View {
         self.padding(padding)
             .frame(maxWidth: .infinity, alignment: .leading)
-            .background(Theme.cardFill, in: RoundedRectangle(cornerRadius: 26, style: .continuous))
-            .overlay(RoundedRectangle(cornerRadius: 26, style: .continuous).stroke(Theme.cardStroke, lineWidth: 1))
+            .modifier(CardFinish())
     }
 
     /// 给页面套上统一背景和内边距。
-    func screen() -> some View {
-        self.background(AppBackground())
+    func screen(home: Bool = false) -> some View {
+        self.background(AppBackground(home: home))
             .scrollContentBackground(.hidden)
             .toolbarBackground(.hidden, for: .navigationBar)
     }

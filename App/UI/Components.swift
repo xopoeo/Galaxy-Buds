@@ -38,18 +38,23 @@ struct BatteryRing: View {
     var charging = false
     /// 手动刷新后等新结果：没有电量时显示“读取中”。
     var waiting = false
+    private var ringStroke: StrokeStyle {
+        if ring == "ticks" { return StrokeStyle(lineWidth: 8, lineCap: .butt, dash: [3, 2]) }
+        return StrokeStyle(lineWidth: ring == "fine" ? 3 : 7, lineCap: .round)
+    }
     var saving = false
+    @AppStorage("ring18") private var ring = "classic"
 
     var body: some View {
         VStack(spacing: 6) {
             ZStack {
-                Circle().stroke(Color.primary.opacity(0.10), lineWidth: 6)
+                Circle().stroke(Color.primary.opacity(0.10), style: ringStroke)
                 if let value, value > 0 {
                     let color = value <= 15 ? Theme.danger : (value <= 30 ? Theme.warning : (value >= 80 ? Theme.good : tint))
                     Circle()
                         .trim(from: 0, to: CGFloat(value) / 100)
                         .stroke(AngularGradient(colors: [color.opacity(0.55), color, color], center: .center),
-                                style: StrokeStyle(lineWidth: 7, lineCap: .round))
+                                style: ringStroke)
                         .rotationEffect(.degrees(-90))
                         .animation(reduceMotion || saving ? nil : .smooth, value: value)
                         .modifier(ChargingPulse(enabled: charging && !reduceMotion && !saving))
