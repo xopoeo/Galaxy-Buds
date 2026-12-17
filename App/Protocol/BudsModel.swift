@@ -72,6 +72,12 @@ struct BudsModel: Equatable, Identifiable {
     enum Style: Equatable { case bean, stem }
 
     /// 资源目录里的产品图名称，例如 “Buds-buds3pro”。未识别型号没有图片。
+    static let overrideKey = "manualModelID"
+
+    static func manualSelection(_ id: String?) -> BudsModel? {
+        all.first { $0.id == id }
+    }
+
     var imageName: String? { self == .unknown ? nil : "Buds-\(id)" }
 
     var style: Style {

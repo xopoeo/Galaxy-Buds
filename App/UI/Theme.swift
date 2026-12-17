@@ -5,6 +5,18 @@ import WidgetKit
 
 @Observable final class AppearanceSettings {
     static let shared = AppearanceSettings()
+    var custom = UserDefaults.standard.string(forKey: AccentTone.key) ?? "" {
+        didSet {
+            guard oldValue != custom else { return }
+            UserDefaults.standard.set(custom, forKey: AccentTone.key)
+            Reading.defaults?.set(custom, forKey: AccentTone.key)
+            reload?.cancel()
+            let task = DispatchWorkItem { WidgetCenter.shared.reloadAllTimelines() }
+            reload = task
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.6, execute: task)
+        }
+    }
+    @ObservationIgnored private var reload: DispatchWorkItem?
     var nickname = UserDefaults.standard.string(forKey: "nickname18") ?? "" {
         didSet { UserDefaults.standard.set(nickname, forKey: "nickname18") }
     }
@@ -24,8 +36,9 @@ struct PalettePicker: View {
         let layout = typeSize.isAccessibilitySize ? AnyLayout(VStackLayout()) : AnyLayout(HStackLayout(spacing: 10))
         layout {
             ForEach(BudsPalette.allCases) { palette in
-                let selected = AppearanceSettings.shared.palette == palette
+                let selected = AppearanceSettings.shared.custom.isEmpty && AppearanceSettings.shared.palette == palette
                 Button {
+                    AppearanceSettings.shared.custom = ""
                     AppearanceSettings.shared.palette = palette
                 } label: {
                     VStack(spacing: 9) {
@@ -57,12 +70,20 @@ enum Theme {
         let night = UIColor(dark)
         return Color(uiColor: UIColor { $0.userInterfaceStyle == .dark ? night : light })
     }
+    private static func custom(_ secondary: Bool) -> Color? {
+        let hex = AppearanceSettings.shared.custom
+        guard let dark = AccentTone.color(hex, night: true, secondary: secondary),
+              let light = AccentTone.color(hex, night: false, secondary: secondary) else { return nil }
+        return adaptive(dark, UIColor(light))
+    }
     static var accent: Color {
+        if let tint = custom(false) { return tint }
         let palette = AppearanceSettings.shared.palette
         let day: UIColor = palette == .ice ? .systemIndigo : (palette == .mint ? .systemTeal : .systemPurple)
         return adaptive(palette.colors.0, day)
     }
     static var accent2: Color {
+        if let tint = custom(true) { return tint }
         let palette = AppearanceSettings.shared.palette
         let day = palette == .ice ? UIColor(red: 0.01, green: 0.39, blue: 0.62, alpha: 1) :
             (palette == .mint ? UIColor(red: 0.03, green: 0.43, blue: 0.24, alpha: 1) :
@@ -170,6 +191,21 @@ extension NoiseMode {
         case .anc: return "waveform.path.ecg"
         case .ambient: return "ear"
         case .adaptive: return "wand.and.stars"
+        }
+    }
+}
+
+struct AccentPicker: View {
+    private let theme = AppearanceSettings.shared
+    var body: some View {
+        HStack {
+            ColorPicker("自定义强调色", selection: Binding(
+                get: { AccentTone.color(theme.custom) ?? theme.palette.colors.0 },
+                set: { if let hex = AccentTone.encode($0) { theme.custom = hex } }
+            ), supportsOpacity: false)
+            if !theme.custom.isEmpty {
+                Button("还原") { theme.custom = "" }.buttonStyle(.borderless)
+            }
         }
     }
 }

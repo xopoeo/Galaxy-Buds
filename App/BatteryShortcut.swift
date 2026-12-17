@@ -22,8 +22,26 @@ struct ReadBudsBattery: AppIntent {
     }
 }
 
+struct ReadEndurance: AppIntent {
+    static var title: LocalizedStringResource = "查询预计续航"
+    func perform() async throws -> some IntentResult & ReturnsValue<String> & ProvidesDialog {
+        let text = WidgetMetrics.remaining(.standard, reading: Reading.cached)
+        return .result(value: text, dialog: "\(text)")
+    }
+}
+
+struct ReadUsage: AppIntent {
+    static var title: LocalizedStringResource = "查询今日耳机连接时长"
+    func perform() async throws -> some IntentResult & ReturnsValue<String> & ProvidesDialog {
+        let text = "今日累计连接 · " + WidgetMetrics.usage(.standard)
+        return .result(value: text, dialog: "\(text)")
+    }
+}
+
 struct BudsShortcuts: AppShortcutsProvider {
     static var appShortcuts: [AppShortcut] {
+        AppShortcut(intent: ReadEndurance(), phrases: ["查询\(.applicationName)预计续航"], shortTitle: "查询预计续航", systemImageName: "hourglass")
+        AppShortcut(intent: ReadUsage(), phrases: ["查询\(.applicationName)今日使用时长"], shortTitle: "查询今日连接时长", systemImageName: "clock")
         AppShortcut(intent: ReadBudsBattery(), phrases: [
             "查询\(.applicationName)电量",
             "\(.applicationName)还有多少电"

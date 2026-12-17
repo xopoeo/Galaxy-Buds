@@ -218,7 +218,7 @@
 			<key>Key</key>
 			<string>appSettingsVersion</string>
 			<key>DefaultValue</key>
-			<string>1.8.1</string>
+			<string>2.0.1</string>
 		</dict>
 	</array>
 </dict>

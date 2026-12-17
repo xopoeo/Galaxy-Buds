@@ -42,6 +42,9 @@ struct DiagnosticsView: View {
             .listRowBackground(Theme.cardFill)
 
             devicesSection
+            NavigationLink { LogBrowser(bt: bluetooth) } label: {
+                Label("搜索与筛选全部日志", systemImage: "line.3.horizontal.decrease.circle")
+            }
             eventsSection
         }
         .screen()
@@ -162,7 +165,7 @@ struct DiagnosticsView: View {
                     LabeledContent {
                         Text(event.time, style: .time)
                     } label: {
-                        Text(event.event)
+                        Label(event.event, systemImage: event.level.symbol).foregroundStyle(event.level.tint)
                     }
                 }
             }

@@ -40,6 +40,19 @@ struct CardFinish: ViewModifier {
         FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
             .appendingPathComponent("home-background.jpg")
     }
+    static func snapshot() throws -> Data? {
+        guard FileManager.default.fileExists(atPath: file.path) else { return nil }
+        return try Data(contentsOf: file)
+    }
+
+    static func validate(_ data: Data?) throws {
+        guard let data else { return }
+        guard let src = CGImageSourceCreateWithData(data as CFData, nil),
+              let attrs = CGImageSourceCopyPropertiesAtIndex(src, 0, nil) as? [CFString:Any],
+              let x = attrs[kCGImagePropertyPixelWidth] as? Int, let y = attrs[kCGImagePropertyPixelHeight] as? Int,
+              (1...1600).contains(x), (1...1600).contains(y),
+              CGImageSourceCreateImageAtIndex(src, 0, nil) != nil else { throw BudsBackup.Failure.invalid }
+    }
     private(set) var image: UIImage?
     init() {
         if FileManager.default.fileExists(atPath: Self.file.path) { image = UIImage(contentsOfFile: Self.file.path) }
@@ -95,6 +108,7 @@ struct PersonalView: View {
     @AppStorage("lowText18") private var message = ""
     @AppStorage("popup18") private var popup = true
     @AppStorage("simple17") private var simple = false
+    @AppStorage("dynamic19") private var dynamic = true
     @State private var photo: PhotosPickerItem?
     @State private var error = ""
     @State private var demo = false
@@ -104,7 +118,7 @@ struct PersonalView: View {
         Form {
             Section {
                 VStack(spacing: 12) {
-                    BudsImage(model: bt.model, height: 78)
+                    BudsImage(model: bt.displayModel, height: 78)
                     Text(bt.localName).font(.headline).lineLimit(1)
                     HStack {
                         BatteryRing(title: "左耳", symbol: "earbuds", value: 85)
@@ -125,6 +139,7 @@ struct PersonalView: View {
                     Text("细线").tag("fine")
                     Text("刻度").tag("ticks")
                 }
+                Toggle("随电量改变背景色", isOn: $dynamic)
                 Toggle("液态玻璃卡片", isOn: $glass)
                 Toggle("OLED 纯黑", isOn: Binding(get: { mode == "oled" }, set: { mode = $0 ? "oled" : "system" }))
                 Text("纯黑模式优先，暂时隐藏背景和玻璃。旧系统使用磨砂材质，减少透明度时使用实色。").font(.caption)
@@ -203,7 +218,7 @@ struct BoxCard: View {
                 Button(action: close) { Image(systemName: "xmark.circle.fill").font(.title2).frame(width: 44, height: 44) }
                     .accessibilityLabel("关闭")
             }
-            BudsImage(model: bt.model, height: 80).accessibilityHidden(true)
+            BudsImage(model: bt.displayModel, height: 80).accessibilityHidden(true)
             HStack {
                 ForEach(BatteryPart.allCases) { part in
                     let sample = part == .left ? 83 : (part == .right ? 78 : 46)

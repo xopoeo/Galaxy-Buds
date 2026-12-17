@@ -15,6 +15,9 @@ extension PowerForecast {
     }
 
     var basis: String {
+        if calibration.ratios.count >= 3 {
+            return "已按 \(calibration.ratios.count) 段历史校准"
+        }
         if !usesCurrentRate { return "参考 \(historicalRuns) 段历史" }
         return historicalRuns >= 2 ? "当前速度与 \(historicalRuns) 段历史" : "按当前速度"
     }

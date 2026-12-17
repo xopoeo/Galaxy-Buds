@@ -58,6 +58,13 @@ struct BatteryRing: View {
                         .rotationEffect(.degrees(-90))
                         .animation(reduceMotion || saving ? nil : .smooth, value: value)
                         .modifier(ChargingPulse(enabled: charging && !reduceMotion && !saving))
+                    if charging && !reduceMotion && !saving {
+                        Circle().trim(from: 0, to: 0.09)
+                            .stroke(.white.opacity(0.8), style: StrokeStyle(lineWidth: 3, lineCap: .round))
+                            .rotationEffect(.degrees(-90))
+                            .modifier(ChargeSweep())
+                            .mask(Circle().trim(from: 0, to: CGFloat(value)/100).stroke(lineWidth: 9).rotationEffect(.degrees(-90)))
+                    }
                 }
                 if let value {
                     HStack(alignment: .firstTextBaseline, spacing: 1) {
@@ -235,6 +242,16 @@ private struct ChargingPulse: ViewModifier {
                     withAnimation(.easeInOut(duration: 0.8)) { bright.toggle() }
                     do { try await Task.sleep(nanoseconds: 800_000_000) } catch { return }
                 }
+            }
+    }
+}
+
+private struct ChargeSweep: ViewModifier {
+    @State private var turn = false
+    func body(content: Content) -> some View {
+        content.rotationEffect(.degrees(turn ? 360 : 0)).opacity(turn ? 0 : 1)
+            .onAppear {
+                withAnimation(.linear(duration: 1.4).repeatCount(2, autoreverses: false)) { turn = true }
             }
     }
 }

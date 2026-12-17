@@ -12,7 +12,7 @@ private struct LockScreenBattery: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 10) {
             HStack(spacing: 6) {
-                Image(systemName: "earbuds").foregroundStyle(WidgetPalette.accent2)
+                ModelThumbnail(artwork: state.artwork)
                 Text(state.deviceName ?? "Galaxy Buds").font(.subheadline.weight(.semibold)).lineLimit(1)
                 Spacer()
                 Text(stale ? "数据可能已过期" : "读取于")
@@ -119,7 +119,12 @@ struct BudsLiveActivity: Widget {
                                 Text(context.state.date, style: .time)
                             }
                             Spacer()
-                            Label("查看历史", systemImage: "chart.xyaxis.line")
+                            Link(destination: URL(string: "xopoeo-buds://home")!) {
+                                Label("首页", systemImage: "earbuds")
+                            }
+                            Link(destination: URL(string: "xopoeo-buds://history")!) {
+                                Label("历史", systemImage: "chart.xyaxis.line")
+                            }
                         }.font(.caption).foregroundStyle(WidgetPalette.accent2).padding(.top, 6)
                     }
                 }

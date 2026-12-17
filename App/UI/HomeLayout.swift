@@ -18,7 +18,8 @@ enum HomeBlock: String, CaseIterable, Identifiable {
     var hidden: Set<HomeBlock> {
         didSet { UserDefaults.standard.set(hidden.map(\.rawValue), forKey: "dashboardHidden") }
     }
-    init() {
+    init() { order = []; hidden = []; reload() }
+    func reload() {
         var items = [HomeBlock]()
         for value in UserDefaults.standard.stringArray(forKey: "dashboardOrder") ?? [] {
             if let block = HomeBlock(rawValue: value), !items.contains(block) { items.append(block) }

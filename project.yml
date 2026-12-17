@@ -5,7 +5,7 @@ options:
     iOS: "17.0"
 settings:
   base:
-    MARKETING_VERSION: "1.8.1"
+    MARKETING_VERSION: "2.0.1"
     CURRENT_PROJECT_VERSION: "1"
     SWIFT_VERSION: "5.0"
     TARGETED_DEVICE_FAMILY: "1"
@@ -28,6 +28,7 @@ targets:
         CFBundleShortVersionString: "$(MARKETING_VERSION)"
         CFBundleVersion: "$(CURRENT_PROJECT_VERSION)"
         NSBluetoothAlwaysUsageDescription: 用于识别你的三星 Galaxy Buds、读取耳机和充电盒电量，以及记录蓝牙诊断信息。
+        NSMicrophoneUsageDescription: 仅在你开始麦克风测试时录制最多 8 秒声音用于本地回放，退出测试后删除。
         NSSupportsLiveActivities: true
         CFBundleURLTypes:
           - CFBundleURLName: io.github.xopoeo.galaxybuds
@@ -46,7 +47,7 @@ targets:
   BudsWidget:
     type: app-extension
     platform: iOS
-    sources: [Widget, Shared]
+    sources: [Widget, Shared, App/Assets.xcassets]
     info:
       path: build/WidgetInfo.plist
       properties:

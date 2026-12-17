@@ -5,11 +5,29 @@ import UIKit
 import UniformTypeIdentifiers
 
 struct DiagnosticEvent: Identifiable, Encodable {
-    let id = UUID()
-    let time = Date()
+    let id: UUID
+    let time: Date
+    let level: LogLevel
     let event: String
     let device: UUID?
     let fields: [String: String]
+
+    init(event: String, device: UUID?, fields: [String:String], id: UUID = UUID(), time: Date = Date(), level: LogLevel? = nil) {
+        self.id = id
+        self.time = time
+        self.event = event
+        self.device = device
+        self.fields = fields
+        self.level = level ?? LogLevel.classify(event, fields: fields)
+    }
+
+    func matches(_ query: String) -> Bool {
+        let words = query.split(whereSeparator: { $0.isWhitespace })
+        guard !words.isEmpty else { return true }
+        let text = ([event,level.rawValue,device?.uuidString ?? "",time.formatted(date: .numeric, time: .standard)]
+                    + fields.keys.sorted() + fields.values.sorted()).joined(separator: " ")
+        return words.allSatisfy { text.localizedCaseInsensitiveContains(String($0)) }
+    }
 
     private static func makeEncoder() -> JSONEncoder {
         let encoder = JSONEncoder()
@@ -62,6 +80,26 @@ final class DiagnosticLogFile {
     }
 
     /// 编码和写盘都在后台队列完成，不占用主线程。
+    func recent() -> [DiagnosticEvent] {
+        struct Record: Decodable {
+            let id: UUID
+            let time: String
+            let event: String
+            let device: UUID?
+            let fields: [String:String]
+            let level: LogLevel?
+        }
+        let formatter = ISO8601DateFormatter()
+        formatter.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
+        let decoder = JSONDecoder()
+        let records = queue.sync { lines }
+        return records.compactMap { data in
+            guard let row = try? decoder.decode(Record.self, from: data),
+                  let date = formatter.date(from: row.time) else { return nil }
+            return DiagnosticEvent(event: row.event, device: row.device, fields: row.fields, id: row.id, time: date, level: row.level)
+        }
+    }
+
     func append(_ event: DiagnosticEvent) {
         queue.async { [self] in
             guard let data = DiagnosticEvent.line(event) else { return }

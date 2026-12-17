@@ -22,8 +22,9 @@ enum WidgetPalette {
     private static var palette: BudsPalette {
         BudsPalette(rawValue: Reading.defaults?.string(forKey: "appearancePalette") ?? "") ?? .ice
     }
-    static var accent: Color { palette.colors.0 }
-    static var accent2: Color { palette.colors.1 }
+    private static var hex: String { Reading.defaults?.string(forKey: AccentTone.key) ?? "" }
+    static var accent: Color { AccentTone.color(hex, night: true) ?? palette.colors.0 }
+    static var accent2: Color { AccentTone.color(hex, night: true, secondary: true) ?? palette.colors.1 }
 
     static func ear(_ value: Int?, left: Bool) -> Color {
         guard let value, value >= 15 else { return battery(value) }
@@ -86,10 +87,12 @@ struct WidgetView: View {
         return Date().timeIntervalSince(reading.date) >= 900
     }
 
+    private var layout: String { Reading.defaults?.string(forKey: WidgetMetrics.layout) ?? "电量" }
+    private var style: String { Reading.defaults?.string(forKey: WidgetMetrics.style) ?? "彩色" }
     private var home: some View {
         VStack(alignment: .leading, spacing: 8) {
             HStack(spacing: 5) {
-                Image(systemName: "earbuds").font(.caption.weight(.semibold)).foregroundStyle(WidgetPalette.accent2)
+                ModelThumbnail(artwork: reading?.artwork)
                 Text(reading?.deviceName ?? "Galaxy Buds").font(.caption.weight(.semibold)).lineLimit(1)
                 Spacer(minLength: 0)
                 if let reading {
@@ -101,7 +104,18 @@ struct WidgetView: View {
                     .lineLimit(1).minimumScaleFactor(0.7)
                 }
             }
-            if reading == nil {
+            if layout != "电量" {
+                Spacer(minLength: 0)
+                Label(layout == "续航" ? "预计续航" : "今日连接", systemImage: layout == "续航" ? "hourglass" : "clock")
+                    .font(.caption).foregroundStyle(WidgetPalette.accent2)
+                Text(layout == "续航" ? WidgetMetrics.remaining(Reading.defaults, reading: reading) : WidgetMetrics.usage(Reading.defaults))
+                    .font(.system(.title3, design: .rounded, weight: .bold)).minimumScaleFactor(0.65).lineLimit(2)
+                if let reading {
+                    Text("左 \(reading.left.map { "\($0)%" } ?? "—") · 右 \(reading.right.map { "\($0)%" } ?? "—")")
+                        .font(.caption).foregroundStyle(.secondary)
+                }
+                Spacer(minLength: 0)
+            } else if reading == nil {
                 Spacer(minLength: 0)
                 Text(Reading.defaults == nil ? "电量共享不可用" : "打开应用刷新电量")
                     .font(.footnote).foregroundStyle(.white.opacity(0.75))
@@ -134,20 +148,27 @@ struct WidgetView: View {
         }
         .foregroundStyle(.white)
         .containerBackground(for: .widget) {
-            ZStack {
-                LinearGradient(colors: [Color(red: 0.10, green: 0.11, blue: 0.28), Color(red: 0.03, green: 0.03, blue: 0.10)],
-                               startPoint: .topLeading, endPoint: .bottomTrailing)
-                RadialGradient(colors: [WidgetPalette.accent.opacity(0.42), .clear], center: .topLeading,
-                               startRadius: 0, endRadius: 200)
-                RadialGradient(colors: [WidgetPalette.accent2.opacity(0.14), .clear], center: .bottomTrailing,
-                               startRadius: 0, endRadius: 140)
+            if style == "纯黑" { Color.black }
+            else if style == "通透" { Color.black.opacity(0.35) }
+            else {
+                ZStack {
+                    LinearGradient(colors: [Color(red: 0.10, green: 0.11, blue: 0.28), Color(red: 0.03, green: 0.03, blue: 0.10)],
+                                   startPoint: .topLeading, endPoint: .bottomTrailing)
+                    RadialGradient(colors: [WidgetPalette.accent.opacity(0.42), .clear], center: .topLeading,
+                                   startRadius: 0, endRadius: 200)
+                    RadialGradient(colors: [WidgetPalette.accent2.opacity(0.14), .clear], center: .bottomTrailing,
+                                   startRadius: 0, endRadius: 140)
+                }
             }
         }
     }
 
     private var lockScreen: some View {
         VStack(alignment: .leading, spacing: 2) {
-            Label(reading?.deviceName ?? "Galaxy Buds", systemImage: "earbuds").font(.caption.weight(.semibold))
+            HStack(spacing: 4) {
+                ModelThumbnail(artwork: reading?.artwork)
+                Text(reading?.deviceName ?? "Galaxy Buds").lineLimit(1)
+            }.font(.caption.weight(.semibold))
             Text("左 \(reading?.left.map { "\($0)%" } ?? "--")  右 \(reading?.right.map { "\($0)%" } ?? "--")")
                 .font(.footnote.weight(.semibold)).monospacedDigit()
             Text("盒 \(reading?.box.map { "\($0)%" } ?? "--")").font(.caption2).monospacedDigit()

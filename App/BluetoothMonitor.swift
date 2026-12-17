@@ -88,7 +88,21 @@ final class BluetoothMonitor: NSObject, ObservableObject {
     @Published private(set) var reading = false
     @Published private(set) var levels: [BatteryPart: Int] = [:]
     @Published private(set) var devices: [NearbyDevice] = []
-    @Published private(set) var events: [DiagnosticEvent] = []
+    @Published private(set) var events: [DiagnosticEvent] = DiagnosticLogFile.shared.recent()
+    private(set) var callbackTotal = 0
+    private(set) var processedTotal = 0
+    private(set) var scanCount = 0
+    private var scanBegan: TimeInterval?
+    private var scanAccumulated: TimeInterval = 0
+    var scanSeconds: Double {
+        scanAccumulated + (scanBegan.map { ProcessInfo.processInfo.systemUptime - $0 } ?? 0)
+    }
+
+    private func noteScan() {
+        guard scanBegan == nil else { return }
+        scanBegan = ProcessInfo.processInfo.systemUptime
+        scanCount += 1
+    }
     @Published private(set) var deviceName: String?
     @Published private(set) var batterySource: [BatteryPart: String] = [:]
     /// 自动识别出的耳机型号。上次识别的结果会保存，下次启动先显示它。
@@ -96,6 +110,12 @@ final class BluetoothMonitor: NSObject, ObservableObject {
         let id = UserDefaults.standard.string(forKey: "detectedModelID")
         return BudsModel.all.first { $0.id == id } ?? .unknown
     }()
+    // 手动纠正只影响展示，控制能力和协议仍使用自动识别结果。
+    @Published private(set) var manualModel = BudsModel.manualSelection(
+        UserDefaults.standard.string(forKey: BudsModel.overrideKey)
+    )
+    var displayModel: BudsModel { manualModel ?? model }
+
     /// 根据广播电量变化推断出的充电状态。没有数据的部分不在字典里。
     @Published private(set) var charging: [BatteryPart: Bool] = [:]
     private var chargeTrackers: [BatteryPart: ChargeTracker] = [:]
@@ -271,7 +291,7 @@ final class BluetoothMonitor: NSObject, ObservableObject {
     }
 
     var canStartTrial: Bool {
-        state == .poweredOn && advertisedToken != nil && selectedID != nil && !probing && foreground
+        state == .poweredOn && advertisedToken != nil && selectedID != nil && !probing && !finding && foreground
     }
 
     func startTrial() {
@@ -303,6 +323,7 @@ final class BluetoothMonitor: NSObject, ObservableObject {
     }
 
     private func startPassiveScan() {
+        noteScan()
         closeRegularScan()
         passiveGate = PassiveBatteryGate()
         lastPassiveBattery = nil
@@ -498,23 +519,77 @@ final class BluetoothMonitor: NSObject, ObservableObject {
         return TripPlan(hours: hours, levels: levels, rates: travelRates.discharge, charging: travelRates.charge)
     }
 
-    func backup() -> BudsBackup {
+    func backup(includeTrials: Bool = false, alternateIcon: Bool = false) throws -> BudsBackup {
+        let prefs = UserDefaults.standard
+        let strings = Array(BackupExtras.options.keys) + ["nickname18","lowText18",AccentTone.key]
+        let extra = BackupExtras(
+            strings: Dictionary(uniqueKeysWithValues: strings.compactMap { key in prefs.string(forKey: key).map { (key,$0) } }),
+            bools: Dictionary(uniqueKeysWithValues: BackupExtras.flags.compactMap { key in (prefs.object(forKey: key) as? Bool).map { (key,$0) } }),
+            order: Dictionary(uniqueKeysWithValues: BackupExtras.lists.map { ($0,prefs.stringArray(forKey:$0) ?? []) }),
+            hours: prefs.object(forKey: "tripHours") as? Int ?? 3,
+            shade: prefs.object(forKey: "wallShade18") as? Double ?? 0.55,
+            energy: energy, scenes: scenes, radio: radioDays, photo: try Wallpaper.snapshot(),
+            trials: includeTrials ? try recorder.archive.map { try Data(contentsOf: $0) } : nil,
+            controls: try JSONEncoder().encode(settings), alternateIcon: alternateIcon,
+            cleaningInterval: prefs.object(forKey: "cleanEvery19") as? Int ?? 7)
         var snapshot = usageWorking
         snapshot.closeOpenSession()
-        return BudsBackup(version: 1, created: Date(), history: history, usage: snapshot,
+        return BudsBackup(version: 2, created: Date(), history: history, usage: snapshot,
                           palette: AppearanceSettings.shared.palette.rawValue,
                           threshold: alertThreshold, breakMinutes: breakMinutes,
-                          refreshInterval: refreshInterval, fullParts: fullParts.map(\.rawValue).sorted(), endurance: endurance)
+                          refreshInterval: refreshInterval, fullParts: fullParts.map(\.rawValue).sorted(), endurance: endurance, extras: extra)
     }
 
     func restore(_ archive: BudsBackup) throws {
         guard let palette = BudsPalette(rawValue: archive.palette) else { throw BudsBackup.Failure.invalid }
+        guard !recorder.running, !finding else { throw BudsBackup.Failure.invalid }
+        let restoredControls = try archive.extras.map { try JSONDecoder().decode(ControlSettings.self, from: $0.controls) }
+        if let c = restoredControls {
+            guard (0...32).contains(c.balance), [c.equalizer,c.ancLevel,c.ambientLevel,c.holdPair].allSatisfy({ (0...64).contains($0) }) else { throw BudsBackup.Failure.invalid }
+        }
+        try Wallpaper.validate(archive.extras?.photo)
+        let oldPhoto = try Wallpaper.snapshot()
         try BatteryHistoryStore.replace(archive.history)
-        do { try UsageStore.replace(archive.usage) }
-        catch {
-            try BatteryHistoryStore.replace(history)
+        do {
+            try UsageStore.replace(archive.usage)
+            if let extra = archive.extras {
+                try Wallpaper.shared.set(extra.photo)
+                if let files = extra.trials { try recorder.replaceSaved(files) }
+            }
+        } catch {
+            try? Wallpaper.shared.set(oldPhoto)
+            try? UsageStore.replace(usageWorking)
+            try? BatteryHistoryStore.replace(history)
             throw error
         }
+        if let extra = archive.extras, let restoredControls {
+            let prefs = UserDefaults.standard
+            for key in Array(BackupExtras.options.keys) + ["nickname18","lowText18",AccentTone.key] { prefs.set(extra.strings[key], forKey: key) }
+            selectDisplayModel(BudsModel.manualSelection(extra.strings[BudsModel.overrideKey]))
+            for key in BackupExtras.lists { prefs.set(extra.order[key], forKey: key) }
+            for key in BackupExtras.flags { prefs.set(extra.bools[key], forKey: key) }
+            prefs.set(extra.cleaningInterval, forKey: "cleanEvery19")
+            prefs.set(extra.hours, forKey: "tripHours")
+            prefs.set(extra.shade, forKey: "wallShade18")
+            settings = restoredControls
+            scenes = extra.scenes
+            radioDays = extra.radio
+            prefs.set(try? JSONEncoder().encode(radioDays), forKey: "radio17")
+            HomeLayout.shared.reload()
+            PageLayout.shared.reload()
+            AppearanceSettings.shared.custom = extra.strings[AccentTone.key] ?? ""
+            AppearanceSettings.shared.nickname = extra.strings["nickname18"] ?? ""
+            WidgetMetrics.publish(WidgetMetrics.layout, value: extra.strings[WidgetMetrics.layout] ?? "电量")
+            WidgetMetrics.publish(WidgetMetrics.style, value: extra.strings[WidgetMetrics.style] ?? "彩色")
+            energy = extra.energy
+            showControls = prefs.bool(forKey: "showControls")
+            contactAlerts = prefs.bool(forKey: "contactAlerts")
+            imbalanceAlerts = prefs.bool(forKey: "imbalanceAlerts")
+            breakEnabled = prefs.bool(forKey: "breakEnabled")
+            applySystemPreferences()
+        }
+        lastUsageSave = .distantPast
+        WidgetMetrics.storeEnd(nil)
         cancelAdvice("habitCharge")
         cancelAdvice("forgotten")
         history = archive.history
@@ -569,6 +644,7 @@ final class BluetoothMonitor: NSObject, ObservableObject {
 
     /// 音频路由到耳机或离开耳机时：记录使用时长，连上时立即读一次电量，断开时停止定时刷新。
     private func audioRouteChanged() {
+        if !audioRouted { WidgetMetrics.storeEnd(nil) }
         routeAdvice()
         if breakEnabled { updateBreak() }
         fasterEar = nil
@@ -592,10 +668,12 @@ final class BluetoothMonitor: NSObject, ObservableObject {
             usage = usageWorking
             UsageStore.save(usageWorking)
             lastUsageSave = now
+            WidgetMetrics.storeUsage(usageWorking.duration(in: DateInterval(start: Calendar.current.startOfDay(for: now), end: now)), at: now)
         }
     }
 
     func clearUsage() {
+        WidgetMetrics.storeUsage(0, at: Date())
         scenes = [:]
         cancelAdvice("habitCharge")
         cancelAdvice("forgotten")
@@ -653,7 +731,7 @@ final class BluetoothMonitor: NSObject, ObservableObject {
     /// 一次完整的控制通道探测：向系统查询已连接外设、注册连接事件、扫描、开启传输桥接后连接，
     /// 然后列出全部服务和特征并订阅通知。每一步都写入诊断记录，最后给出结论。
     func probeControlChannel() {
-        guard !recorder.running, state == .poweredOn, !probing, pendingCommand == nil else { return }
+        guard !finding, !recorder.running, state == .poweredOn, !probing, pendingCommand == nil else { return }
         probing = true
         probeStats = ProbeStats()
         probeTimers.forEach { $0.cancel() }
@@ -762,7 +840,7 @@ final class BluetoothMonitor: NSObject, ObservableObject {
     @Published private(set) var boxNotice = 0
     private var boxGate = BoxNoticeGate()
     private var receivedBox = false
-    var displayName: String { model == .unknown ? "Galaxy Buds" : model.name }
+    var displayName: String { displayModel.name }
     var localName: String {
         let name = AppearanceSettings.shared.nickname.trimmingCharacters(in: .whitespacesAndNewlines)
         return name.isEmpty ? displayName : name
@@ -846,6 +924,33 @@ final class BluetoothMonitor: NSObject, ObservableObject {
     private var trustedTarget = false
     private var selectedID: UUID?
     private var advertisedToken: Data?
+    let radar = RadarSignal()
+    @Published private(set) var finding = false
+    var canFind: Bool {
+        foreground && !scanning && !reading && !probing && !recorder.running &&
+            state == .poweredOn && advertisedToken != nil && pendingCommand == nil
+    }
+
+    func startFinding() {
+        guard canFind else { return }
+        scheduledRefresh?.cancel()
+        radar.clear()
+        finding = true
+        scanStarted = Date()
+        callbacks = 0
+        startPassiveScan()
+        regularScan = true
+        log("近距离查找开始", nil)
+        let end = DispatchWorkItem { [weak self] in self?.endFinding() }
+        scanDeadline = end
+        DispatchQueue.main.asyncAfter(deadline: .now() + 60, execute: end)
+    }
+
+    func endFinding() {
+        guard finding else { return }
+        stopScan()
+        scheduleRefresh()
+    }
     private var broadcastLevels: [BatteryPart: Int] = [:]
     private var suppressAutomaticConnection = false
     private var scanDeadline: DispatchWorkItem?
@@ -907,7 +1012,7 @@ final class BluetoothMonitor: NSObject, ObservableObject {
 
     /// 用户点刷新：先清掉界面上的电量，进入“读取中”，等本轮的新结果，不显示旧值。
     func manualRefresh() {
-        guard foreground, !recorder.running, state == .poweredOn, !reading, pendingCommand == nil else { return }
+        guard !finding, foreground, !recorder.running, state == .poweredOn, !reading, pendingCommand == nil else { return }
         levels = [:]
         batterySource = [:]
         awaitingFresh = true
@@ -916,7 +1021,7 @@ final class BluetoothMonitor: NSObject, ObservableObject {
     }
 
     func refresh() {
-        guard foreground, !recorder.running, state == .poweredOn, !reading, pendingCommand == nil else { return }
+        guard !finding, foreground, !recorder.running, state == .poweredOn, !reading, pendingCommand == nil else { return }
         checkingRoute = true
         updateAudioRoute()
         checkingRoute = false
@@ -970,6 +1075,7 @@ final class BluetoothMonitor: NSObject, ObservableObject {
     }
 
     func pause() {
+        endFinding()
         guard foreground else { return }
         foreground = false
         scheduledRefresh?.cancel()
@@ -993,7 +1099,7 @@ final class BluetoothMonitor: NSObject, ObservableObject {
     }
 
     func scanNearby() {
-        guard state == .poweredOn else { return }
+        guard !finding, state == .poweredOn else { return }
         beginScan()
     }
 
@@ -1040,9 +1146,31 @@ final class BluetoothMonitor: NSObject, ObservableObject {
     }
 
     /// 记录识别出的型号。型号变化时保存并写入日志。
+    func selectDisplayModel(_ selection: BudsModel?) {
+        guard manualModel != selection else { return }
+        manualModel = selection
+        UserDefaults.standard.set(selection?.id, forKey: BudsModel.overrideKey)
+        log("切换显示型号", selectedID, ["选择": selection?.id ?? "自动", "识别": model.id, "显示": displayName])
+        refreshModelPresentation()
+    }
+
+    private func refreshModelPresentation() {
+        if var reading = Reading.cached,
+           reading.deviceName != displayName || reading.artwork != displayModel.imageName {
+            reading.deviceName = displayName
+            reading.artwork = displayModel.imageName
+            reading.save()
+            if Reading.defaults != nil { WidgetCenter.shared.reloadAllTimelines() }
+        }
+        if liveActivityEnabled, liveActivity.active, lastReading != nil {
+            syncLiveActivity(force: true)
+        }
+    }
+
     private func setModel(_ newModel: BudsModel, source: String) {
         guard newModel != .unknown, newModel != model else { return }
         model = newModel
+        if manualModel == nil { refreshModelPresentation() }
         UserDefaults.standard.set(newModel.id, forKey: "detectedModelID")
         log("识别型号", selectedID, ["型号": newModel.name, "型号编号": newModel.modelNumbers.joined(separator: ", "), "依据": source])
     }
@@ -1057,6 +1185,7 @@ final class BluetoothMonitor: NSObject, ObservableObject {
     private func beginScan(startup: Bool = false) {
         guard foreground, !recorder.running else { return }
         stopScan()
+        noteScan()
         startupScan = startup
         receivedBox = false
         earlyStopScheduled = false
@@ -1122,6 +1251,12 @@ final class BluetoothMonitor: NSObject, ObservableObject {
     }
 
     private func stopScan() {
+        scanAccumulated = scanSeconds
+        scanBegan = nil
+        if finding {
+            finding = false
+            log("近距离查找结束", nil, ["回调次数": String(callbacks)])
+        }
         closeRegularScan()
         scanDeadline?.cancel()
         lastPassiveBattery = nil
@@ -1228,6 +1363,7 @@ final class BluetoothMonitor: NSObject, ObservableObject {
     }
 
     private func applyBattery(_ decoded: AdvertisedBattery) {
+        processedTotal += 1
         if lastBroadcast == nil { lastBroadcast = Date() }
         // 广播电量区顺序：充电盒、左耳、右耳。
         let parts: [(part: BatteryPart, level: Int?)] = [
@@ -1334,7 +1470,7 @@ final class BluetoothMonitor: NSObject, ObservableObject {
         guard force || changed || now.timeIntervalSince(lastShared ?? .distantPast) >= 60 else { return }
         Reading(date: now, left: current[.left], right: current[.right], box: current[.chargingCase],
                 leftCharging: charge[0], rightCharging: charge[1], boxCharging: charge[2],
-                deviceName: displayName).save()
+                deviceName: displayName, artwork: displayModel.imageName).save()
         sharedCharge = charge
         lastShared = now
         lastReading = now
@@ -1465,6 +1601,7 @@ final class BluetoothMonitor: NSObject, ObservableObject {
     }
 
     func clearHistory() {
+        WidgetMetrics.storeEnd(nil)
         cancelAdvice("habitCharge")
         saveEndurance(EnduranceLog())
         caseLearning = CaseLearning(samples: [])
@@ -1490,12 +1627,13 @@ final class BluetoothMonitor: NSObject, ObservableObject {
             guard audioRouted, !isCharging(part) else { return nil }
             return forecast(part, now: now)?.finish
         }.min()
+        WidgetMetrics.storeEnd(finish)
         let state = BatteryActivityAttributes.ContentState(
             left: levels[.left], right: levels[.right], box: levels[.chargingCase], date: lastReading ?? now,
             leftCharging: levels[.left] == nil ? nil : isCharging(.left),
             rightCharging: levels[.right] == nil ? nil : isCharging(.right),
             boxCharging: levels[.chargingCase] == nil ? nil : isCharging(.chargingCase),
-            deviceName: displayName, estimatedEnd: finish
+            deviceName: displayName, artwork: displayModel.imageName, estimatedEnd: finish
         )
         liveActivity.sync(enabled: liveActivityEnabled, state: state, force: force) { [weak self] message in
             self?.log("实时活动", nil, ["信息": message])
@@ -1583,8 +1721,18 @@ extension BluetoothMonitor: CBCentralManagerDelegate {
                         advertisementData: [String: Any], rssi RSSI: NSNumber) {
         guard listening else { return }
         callbacks += 1
+        callbackTotal += 1
         let id = peripheral.identifier
         let manufacturer = advertisementData[CBAdvertisementDataManufacturerDataKey] as? Data
+        if finding {
+            if let manufacturer, let token = advertisedToken, RSSI.intValue < 0,
+               Date().timeIntervalSince(radar.last) >= 0.4,
+               AdvertisementDecoder.manufacturerID(manufacturer) == 0x0075,
+               AdvertisementDecoder.decode(manufacturer, tokens: [token])?.token == token {
+                radar.receive(RSSI.intValue)
+            }
+            return
+        }
         // Passive monitoring never registers nearby devices, connects, or records location.
         if recorder.running, let start = recorder.trial?.started,
            Date().timeIntervalSince(start) >= Self.trialLimit {

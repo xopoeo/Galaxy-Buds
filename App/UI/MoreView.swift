@@ -7,6 +7,57 @@ struct MoreView: View {
     @Environment(\.openURL) private var openURL
 
     @AppStorage("screenMode") private var screenMode = "system"
+    @State private var search = ""
+    private let keywords = [
+        "耳机型号": "设备 图片 图标 切换 自动识别 手动 纠正 " + BudsModel.all.map {
+            $0.name + " " + $0.modelNumbers.joined(separator: " ")
+        }.joined(separator: " "),
+        "节能与数据中心":"省电 夜间 休眠 自适应 智能 刷新 统计 过滤 扫描 场景 提醒 通勤 桌面 横屏 极简 图标 续航",
+        "底部导航":"标签 排序 隐藏 工具 页签",
+        "外观与布局":"颜色 调色 强调色 主题 深色 浅色 纯黑 OLED 背景 图片 玻璃 液态 弹窗 首页 布局 预设 名称 电量环 提醒文案 自定义 高级个性化",
+        "提醒":"通知 电量 阈值 充满 休息 时间 充电 接触 异常 耗电",
+        "系统设置与快捷入口":"iPhone 权限 控制中心",
+        "Siri 与快捷指令":"语音 自动化",
+        "显示":"锁屏 灵动岛 实时活动 后台 电量 位置 地图 定位",
+        "刷新":"频率 间隔 自动 电量",
+        "工具":"蓝牙 实验室 降噪 广播 诊断 控制通道 日志 导出 备份 恢复 数据 迁移 桌面 小组件 回放 对比",
+        "开发者":"模拟 耳机 调试 充电 异常 预览 性能 监控 内存 速率 日志 搜索 分级 Debug Warning Info Error",
+        "高级":"强制 声音 功能 控制",
+        "关于":"版本 检查 升级 更新 下载"
+    ]
+
+    private func matches(_ group: String) -> Bool {
+        let text = group + " " + (keywords[group] ?? "")
+        return search.split(whereSeparator: { $0.isWhitespace }).allSatisfy { text.localizedCaseInsensitiveContains(String($0)) }
+    }
+
+    private var searchBar: some View {
+        HStack {
+            Image(systemName: "magnifyingglass").foregroundStyle(.secondary)
+            TextField("搜索设置，例如提醒、模拟、强调色", text: $search)
+                .autocorrectionDisabled().textInputAutocapitalization(.never)
+            if !search.isEmpty {
+                Button { search = "" } label: { Image(systemName: "xmark.circle.fill").foregroundStyle(.secondary) }
+                    .accessibilityLabel("清空搜索")
+            }
+        }.padding(.horizontal, 14).frame(minHeight: 44)
+            .background(Color.primary.opacity(0.07), in: RoundedRectangle(cornerRadius: 15))
+    }
+
+    @ViewBuilder private var developerRows: some View {
+        NavigationLink { SimulatorView(model: bluetooth.displayModel) } label: {
+            NavLabel(title: "模拟耳机", subtitle: "预览电量、充电、单耳及异常状态", symbol: "testtube.2")
+        }.buttonStyle(.plain)
+        divider
+        NavigationLink { PerformanceView(bt: bluetooth) } label: {
+            NavLabel(title: "性能监控", subtitle: "内存、扫描时长与广播处理速率", symbol: "gauge.with.dots.needle.67percent")
+        }.buttonStyle(.plain)
+        divider
+        NavigationLink { LogBrowser(bt: bluetooth) } label: {
+            NavLabel(title: "日志搜索", subtitle: "按级别、时间和内容筛选导出", symbol: "text.magnifyingglass")
+        }.buttonStyle(.plain)
+    }
+
     private let breakOptions = [30, 45, 60, 90]
     private let thresholds = [10, 15, 20, 30]
     private let intervals: [(title: String, seconds: Int)] = [
@@ -18,10 +69,21 @@ struct MoreView: View {
             ScrollView {
                 VStack(spacing: 20) {
                     PageTitle(text: "设置")
-                    deviceCard
-                    NavigationLink { EnergyView(bt: bluetooth) } label: {
-                        NavLabel(title: "节能与数据中心", subtitle: "智能刷新、使用场景、提醒与桌面模式", symbol: "leaf.fill")
-                    }.buttonStyle(.plain).card()
+                    searchBar
+                    if matches("耳机型号") { deviceCard }
+                    if !keywords.keys.contains(where: matches) {
+                        ContentUnavailableView.search(text: search)
+                    }
+                    if matches("节能与数据中心") {
+                        NavigationLink { EnergyView(bt: bluetooth) } label: {
+                            NavLabel(title: "节能与数据中心", subtitle: "智能刷新、使用场景、提醒与桌面模式", symbol: "leaf.fill")
+                        }.buttonStyle(.plain).card()
+                    }
+                    if matches("底部导航") {
+                        NavigationLink { PageEditor() } label: {
+                            NavLabel(title: "底部导航", subtitle: "排序或隐藏标签页", symbol: "rectangle.bottomthird.inset.filled")
+                        }.buttonStyle(.plain).card()
+                    }
                     group("外观与布局") {
                         Picker("外观", selection: $screenMode) {
                             Text("跟随系统").tag("system")
@@ -30,6 +92,7 @@ struct MoreView: View {
                             Text("纯黑").tag("oled")
                         }.pickerStyle(.segmented)
                         PalettePicker()
+                        AccentPicker()
                         NavigationLink { PersonalView(bt: bluetooth) } label: {
                             NavLabel(title: "高级个性化", subtitle: "名称、玻璃、背景、电量环、弹窗与提醒", symbol: "paintpalette.fill")
                         }.buttonStyle(.plain)
@@ -57,6 +120,7 @@ struct MoreView: View {
                     }
                     group("显示") { displayRows }
                     group("刷新") { refreshRows }
+                    group("开发者") { developerRows }
                     group("工具") { toolRows }
                     group("高级") { advancedRows }
                     group("关于") { updateRows }
@@ -64,6 +128,7 @@ struct MoreView: View {
                 .padding(.horizontal, 18).padding(.bottom, 28)
                 .frame(maxWidth: 580).frame(maxWidth: .infinity)
             }
+            .scrollDismissesKeyboard(.interactively)
             .screen()
             .toolbar(.hidden, for: .navigationBar)
         }
@@ -72,24 +137,34 @@ struct MoreView: View {
     // MARK: 当前耳机
 
     private var deviceCard: some View {
-        HStack(spacing: 16) {
-            BudsImage(model: bluetooth.model, height: 48).frame(width: 96).accessibilityHidden(true)
-            VStack(alignment: .leading, spacing: 4) {
-                Text(bluetooth.localName).font(.headline)
-                Text(bluetooth.model == .unknown ? "型号自动识别中，连接或收到广播后显示" : "型号已自动识别")
-                    .font(.footnote).foregroundStyle(.secondary)
+        NavigationLink {
+            ModelPicker(bluetooth: bluetooth)
+        } label: {
+            HStack(spacing: 12) {
+                BudsImage(model: bluetooth.displayModel, height: 48)
+                    .frame(width: 86).accessibilityHidden(true)
+                VStack(alignment: .leading, spacing: 4) {
+                    Text(bluetooth.localName).font(.headline)
+                    Text(bluetooth.manualModel == nil ? "耳机型号 · 自动识别" : "手动选择 · \(bluetooth.displayName)")
+                        .font(.footnote).foregroundStyle(.secondary)
+                }
+                Spacer(minLength: 0)
+                Image(systemName: "chevron.right").font(.footnote.bold()).foregroundStyle(.tertiary)
             }
-            Spacer()
+            .card()
         }
-        .card()
+        .buttonStyle(.plain)
+        .accessibilityHint("切换耳机型号")
     }
 
     // MARK: 分组
 
-    private func group<Content: View>(_ title: String, @ViewBuilder content: () -> Content) -> some View {
-        VStack(alignment: .leading, spacing: 8) {
-            SectionTitle(text: title)
-            VStack(alignment: .leading, spacing: 12) { content() }.card()
+    @ViewBuilder private func group<Content: View>(_ title: String, @ViewBuilder content: () -> Content) -> some View {
+        if matches(title) {
+            VStack(alignment: .leading, spacing: 8) {
+                SectionTitle(text: title)
+                VStack(alignment: .leading, spacing: 12) { content() }.card()
+            }
         }
     }
 

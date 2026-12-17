@@ -11,6 +11,13 @@ precondition(AdvertisementDecoder.identity(localName: "My earbuds", peripheralNa
 precondition(AdvertisementDecoder.identity(localName: "Buds FE", peripheralName: nil, manufacturer: nil).model.id == "budsfe")
 precondition(AdvertisementDecoder.identity(localName: nil, peripheralName: nil, manufacturer: data("75 00 01 02")).likelyBuds == false)
 precondition(BudsModel.detect(modelNumber: "SM-R400N").id == "budsfe")
+precondition(BudsModel.manualSelection(nil) == nil)
+precondition(BudsModel.manualSelection("invalid") == nil)
+for model in BudsModel.all {
+    precondition(BudsModel.manualSelection(model.id) == model)
+    precondition(model.imageName == "Buds-\(model.id)")
+    precondition(BackupExtras.options[BudsModel.overrideKey]?.contains(model.id) == true)
+}
 precondition(AdvertisementDecoder.modelColorID(feFrame) == 0x014B)
 let feBattery = AdvertisementDecoder.decode(feFrame)
 precondition(feBattery?.frameHex == hex(feFrame))
@@ -584,3 +591,79 @@ do {
     precondition(prefs.refresh == 300 && prefs.threshold == 20)
 }
 print("System settings migration and round-trip checks passed")
+
+do {
+    let origin = Date(timeIntervalSince1970: 1700000000)
+    var usage = UsageLog()
+    var labels: [String:String] = [:]
+    var calendar = Calendar(identifier: .gregorian)
+    calendar.timeZone = TimeZone(secondsFromGMT: 0)!
+    for index in 0..<3 {
+        let t = origin.addingTimeInterval(86400 * Double(index))
+        usage.update(connected: true, now: t)
+        usage.update(connected: true, now: t + 900)
+        usage.update(connected: false, now: t + 920)
+        labels[String(t.timeIntervalSince1970)] = "通勤"
+    }
+    let now = origin + 3 * 86400
+    precondition(usage.suggestion(at: now, labels: labels, calendar: calendar) == "通勤")
+    precondition(usage.suggestion(at: now + 4 * 3600, labels: labels, calendar: calendar) == nil)
+    var history = BatteryHistory()
+    history.add(BatterySample(date: origin, left: 60, right: 65, box: 70))
+    history.add(BatterySample(date: origin + 720, left: 61, right: 59, box: 67))
+    precondition(history.chargeNotes(.left).count == 1)
+    precondition(history.chargeNotes(.right).count == 1)
+    let events = BudsEvent.timeline(usage, history)
+    precondition(events.count == 9 && events.first?.date == usage.sessions.last?.finish)
+    let extras = BackupExtras(strings: ["nickname18":"通勤耳机"], bools: ["simple17":true],
+        order: ["tabs19":["工具","耳机"]], hours: 3, shade: 0.55, energy: EnergyPolicy(),
+        scenes: labels, radio: [], photo: nil, trials: [], controls: Data("{}".utf8),
+        alternateIcon: false, cleaningInterval: 7)
+    let backup = BudsBackup(version: 2, created: now, history: history, usage: usage,
+        palette: "薄荷绿", threshold: 20, breakMinutes: 60, refreshInterval: 300, fullParts: [], extras: extras)
+    let data = try backup.encoded()
+    let recovered = try BudsBackup.read(data, now: now)
+    precondition(recovered.extras?.scenes == labels && recovered.usage == usage)
+    var root = try JSONSerialization.jsonObject(with: data) as! [String:Any]
+    var invalid = root["extras"] as! [String:Any]
+    invalid["bools"] = ["notAnAllowedKey":true]
+    root["extras"] = invalid
+    let bad = try JSONSerialization.data(withJSONObject: root)
+    precondition((try? BudsBackup.read(bad, now: now)) == nil)
+}
+print("Scene suggestions, timeline, charging diagnostics and v2 backup checks passed")
+
+do {
+    var calibration = RateCalibration()
+    calibration.record(predicted: 20, actual: 10)
+    calibration.record(predicted: 20, actual: 10)
+    precondition(calibration.factor == 1)
+    calibration.record(predicted: 20, actual: 10)
+    precondition(calibration.factor == 0.85)
+    for _ in 0..<9 { calibration.record(predicted: 20, actual: 40) }
+    precondition(calibration.factor == 1.15 && calibration.ratios.count == 8)
+    calibration.record(predicted: 0, actual: 40)
+    precondition(calibration.ratios.count == 8)
+
+    let first = Date(timeIntervalSince1970: 1700000000)
+    var history = BatteryHistory()
+    for i in 0..<4 {
+        let session = first + Double(7200 * i)
+        for (j, level) in [100,98,96,92,88].enumerated() {
+            if i == 3 && j > 2 { break }
+            history.add(BatterySample(date: session + Double(600*j), left: level, right: 100 - 2*j,
+                                      box: nil, sessionStart: session))
+        }
+    }
+    let current = first + 21600
+    let a = history.forecast(.left, charging: false, now: current + 1200, since: current)!
+    let b = history.forecast(.right, charging: false, now: current + 1200, since: current)!
+    precondition(a.calibration.ratios.count == 3 && a.calibration.factor == 1.15)
+    precondition(abs(a.perHour - 15.87) < 0.001)
+    precondition(abs(b.perHour - 12) < 0.001 && b.calibration.factor == 1)
+    precondition(LogLevel.classify("BLE 广播", fields: [:]) == .debug)
+    precondition(LogLevel.classify("耳机已连接", fields: [:]) == .info)
+    precondition(LogLevel.classify("读取超时", fields: [:]) == .warning)
+    precondition(LogLevel.classify("GATT 特征", fields: ["错误":"ATT 5"]) == .error)
+}
+print("Per-ear calibration and log severity checks passed")

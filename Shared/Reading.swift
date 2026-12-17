@@ -10,6 +10,7 @@ struct Reading: Codable {
     var boxCharging: Bool?
     /// 识别出的耳机型号名称，小组件用它做标题。
     var deviceName: String?
+    var artwork: String?
 
     static let originalGroup = "group.io.github.xopoeo.galaxybuds"
 

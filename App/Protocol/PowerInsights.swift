@@ -1,10 +1,27 @@
 import Foundation
 
+/// Back-test each ear using only rates available at the checkpoint.
+/// No correction is learned from the run currently being forecast.
+struct RateCalibration {
+    private(set) var ratios: [Double] = []
+    mutating func record(predicted: Double, actual: Double) {
+        guard (2...100).contains(predicted), (2...100).contains(actual) else { return }
+        ratios = Array((ratios + [actual / predicted]).suffix(8))
+    }
+    var factor: Double {
+        guard ratios.count >= 3 else { return 1 }
+        let sorted = ratios.sorted()
+        let mid = (sorted[(sorted.count - 1) / 2] + sorted[sorted.count / 2]) / 2
+        return min(1.15, max(0.85, 1 + (mid - 1) * 0.5))
+    }
+}
+
 struct PowerForecast {
     let finish: Date
     let perHour: Double
     let historicalRuns: Int
     let usesCurrentRate: Bool
+    var calibration = RateCalibration()
 }
 
 struct PowerRun {
@@ -23,17 +40,25 @@ extension BatteryHistory {
               planning || (charging ? level < 100 : level > 0),
               since.map({ last.date >= $0 }) ?? true else { return nil }
         var runs: [PowerRun] = []
+        var validated = RateCalibration()
+        var checkpoint: (sample: BatterySample, rate: Double)?
         var start: BatterySample?
         var prior: BatterySample?
         var count = 0
         let sign = charging ? 1 : -1
         func closeRun() {
-            defer { start = nil; prior = nil; count = 0 }
+            defer { start = nil; prior = nil; count = 0; checkpoint = nil }
             guard let first = start, let end = prior, let a = first.level(part),
                   let b = end.level(part), count >= 3 else { return }
             let run = PowerRun(start: first.date, end: end.date, change: sign * (b - a))
             guard run.duration >= (charging ? 300 : 1200), run.change >= (charging ? 3 : 2),
                   run.rate >= (charging ? 5 : 2), run.rate <= (charging ? 400 : 100) else { return }
+            if let check = checkpoint, end.date < last.date, let atCheck = check.sample.level(part) {
+                let seconds = end.date.timeIntervalSince(check.sample.date)
+                if seconds >= 1200, atCheck - b >= 2 {
+                    validated.record(predicted: check.rate, actual: Double(atCheck - b) * 3600 / seconds)
+                }
+            }
             runs.append(run)
         }
         let cutoff = now.addingTimeInterval(-BatteryHistory.retention)
@@ -46,6 +71,19 @@ extension BatteryHistory {
             }
             if start == nil { start = sample }
             count += 1
+            if !charging, part != .chargingCase, checkpoint == nil, count >= 3,
+               sample.sessionStart != nil, let first = start, let initial = first.level(part) {
+                let seconds = sample.date.timeIntervalSince(first.date)
+                if seconds >= 1200 && initial - value >= 2 {
+                    let rate = Double(initial - value) * 3600 / seconds
+                    if (2...100).contains(rate) {
+                        let rates = runs.suffix(12).map(\.rate).sorted()
+                        let n = rates.count
+                        let predicted = n < 2 ? rate : rate * 0.7 + (rates[(n - 1)/2] + rates[n/2]) * 0.15
+                        checkpoint = (sample, predicted)
+                    }
+                }
+            }
             prior = sample
         }
         closeRun()
@@ -61,9 +99,10 @@ extension BatteryHistory {
         default: return nil
         }
         let delta = charging ? 100 - level : level
-        let finish = last.date.addingTimeInterval(Double(delta) * 3600 / rate)
+        let corrected = charging ? rate : min(100, max(2, rate * validated.factor))
+        let finish = last.date.addingTimeInterval(Double(delta) * 3600 / corrected)
         guard planning || finish > now else { return nil }
-        return PowerForecast(finish: finish, perHour: rate, historicalRuns: n, usesCurrentRate: current != nil)
+        return PowerForecast(finish: finish, perHour: corrected, historicalRuns: n, usesCurrentRate: current != nil, calibration: validated)
     }
 
     /// Compare only paired, non-increasing measurements from the same connection.

@@ -22,6 +22,13 @@ struct HomeView: View {
     @Environment(\.verticalSizeClass) private var vertical
     @Environment(\.accessibilityReduceMotion) private var reduce
     @State private var reveal = 0
+    @State private var detail: BatteryPart?
+    @AppStorage("dynamic19") private var dynamic = true
+    private var backdrop: Color {
+        guard dynamic, !bluetooth.saving, screenMode != "oled", Wallpaper.shared.image == nil,
+              let level = [bluetooth.levels[.left], bluetooth.levels[.right]].compactMap({ $0 }).min() else { return .clear }
+        return (level <= 20 ? Theme.warning : (level >= 75 ? Theme.good : Theme.accent2)).opacity(0.09)
+    }
     private var tabletop: Bool { desk && vertical == .compact && !textSize.isAccessibilitySize }
     @Environment(\.openURL) private var openURL
     @Environment(\.dynamicTypeSize) private var textSize
@@ -47,7 +54,14 @@ struct HomeView: View {
                 TimelineView(.periodic(from: .now, by: 30)) { _ in header }
                 dashboardScroll
             }
+            .background(backdrop.ignoresSafeArea())
             .screen(home: true)
+            .sheet(item: $detail) { part in
+                NavigationStack {
+                    BatteryDetail(bt: bluetooth, part: part)
+                        .toolbar { ToolbarItem(placement: .confirmationAction) { Button("完成") { detail = nil } } }
+                }.presentationDetents([.medium, .large]).presentationDragIndicator(.visible)
+            }
             .onChange(of: bluetooth.lastReading) { old, new in
                 guard !reduce, !bluetooth.saving, let new,
                       new.timeIntervalSince(old ?? .distantPast) >= 300 else { return }
@@ -66,12 +80,14 @@ struct HomeView: View {
                 if tabletop {
                     TimelineView(.periodic(from: .now, by: 60)) { tick in
                         HStack(spacing: 24) {
-                            BudsImage(model: bluetooth.model, height: 116)
+                            BudsImage(model: bluetooth.displayModel, height: 116)
                             VStack(spacing: 12) {
                                 HStack {
                                     ForEach(BatteryPart.allCases) { part in
                                         BatteryRing(title: part.rawValue, symbol: part.icon, value: bluetooth.levels[part],
                                             charging: bluetooth.isCharging(part), waiting: bluetooth.awaitingFresh, saving: bluetooth.saving)
+                                            .contentShape(Rectangle()).onTapGesture { detail = part }
+                                            .accessibilityAddTraits(.isButton)
                                     }
                                 }
                                 if let date = bluetooth.lastReading {
@@ -102,6 +118,15 @@ struct HomeView: View {
             }
             .padding(.horizontal, 18).padding(.top, 4).padding(.bottom, 24)
             .frame(maxWidth: tabletop ? 850 : 580).frame(maxWidth: .infinity)
+        }
+        .coordinateSpace(name: "homePull")
+        .refreshable {
+            guard !bluetooth.refreshing, !bluetooth.finding else { return }
+            bluetooth.manualRefresh()
+            for _ in 0..<50 {
+                guard bluetooth.refreshing && !Task.isCancelled else { break }
+                do { try await Task.sleep(for: .milliseconds(250)) } catch { break }
+            }
         }
     }
 
@@ -183,11 +208,14 @@ struct HomeView: View {
             && (age.map { $0 >= 900 || $0 < 0 || bluetooth.state != .poweredOn } ?? false)
         let left = bluetooth.levels[.left]
         let right = bluetooth.levels[.right]
+        let allowPull = !reduce && !bluetooth.saving && (simple || HomeLayout.shared.order.first == .levels)
         let waiting = bluetooth.awaitingFresh || (bluetooth.refreshing && bluetooth.levels.isEmpty)
+        let active = BatteryPart.allCases.filter { bluetooth.levels[$0] != nil && bluetooth.isCharging($0) }
+        let snapshot = StageReading(levels: bluetooth.levels, charging: Set(active), waiting: waiting, stale: stale)
         return VStack(spacing: 12) {
             let line = textSize.isAccessibilitySize ? AnyLayout(VStackLayout(alignment: .leading, spacing: 4)) : AnyLayout(HStackLayout(spacing: 8))
             line {
-                Text("耳机电量").font(.headline)
+                Label(snapshot.status, systemImage: active.isEmpty || stale ? "earbuds" : "bolt.fill").font(.headline)
                 if !textSize.isAccessibilitySize { Spacer(minLength: 0) }
                 Group {
                     if waiting {
@@ -209,27 +237,12 @@ struct HomeView: View {
             }
             .frame(maxWidth: .infinity, alignment: .leading)
 
-            BudsImage(model: bluetooth.model, height: simple ? 76 : 88)
-                .phaseAnimator([false, true], trigger: reveal) { image, lifted in
-                    image.scaleEffect(lifted ? 1.07 : 1).offset(y: lifted ? -8 : 0)
-                } animation: { _ in .easeInOut(duration: 0.42) }
-                .frame(maxWidth: .infinity)
-                .background {
-                    Ellipse().fill(RadialGradient(colors: [Theme.accent2.opacity(screenMode == "oled" ? 0 : 0.15), .clear],
-                                                   center: .center, startRadius: 0, endRadius: 138))
-                }
-                .accessibilityHidden(true)
-
-            let earbuds = textSize.isAccessibilitySize ? AnyLayout(VStackLayout(spacing: 16)) : AnyLayout(HStackLayout(alignment: .top, spacing: 12))
-            earbuds {
-                ForEach(BatteryPart.allCases) { part in
-                    BatteryRing(title: part.rawValue, symbol: part.icon, value: bluetooth.levels[part],
-                                tint: part == .left ? Theme.accent : (part == .right ? Theme.accent2 : Theme.good),
-                                charging: !stale && bluetooth.isCharging(part),
-                                waiting: waiting, saving: bluetooth.saving)
-                }
+            BatteryStage(model: bluetooth.displayModel, reading: snapshot, saving: bluetooth.saving, compact: simple,
+                         pull: allowPull, reveal: reveal) { detail = $0 }
+            if bluetooth.levels.isEmpty && !waiting {
+                Button("重新读取", action: bluetooth.manualRefresh)
+                    .buttonStyle(.bordered).disabled(bluetooth.state != .poweredOn)
             }
-            .opacity(stale ? 0.65 : 1)
             if !waiting {
                 if stale || bluetooth.levels.isEmpty {
                     Label(bluetooth.state == .poweredOn ? "打开充电盒，轻点右上角刷新" : bluetooth.radioStatus,

@@ -18,6 +18,26 @@ final class TrialRecorder: ObservableObject {
         archive = urls.filter { $0.pathExtension == "json" }.sorted { $0.lastPathComponent > $1.lastPathComponent }
     }
 
+    func replaceSaved(_ files: [Data]) throws {
+        let fm = FileManager.default
+        let parent = Self.folder.deletingLastPathComponent()
+        let stage = parent.appendingPathComponent(UUID().uuidString)
+        try fm.createDirectory(at: stage, withIntermediateDirectories: true)
+        defer { if fm.fileExists(atPath: stage.path) { try? fm.removeItem(at: stage) } }
+        for file in files {
+            let report = try LabReport.read(file)
+            let timestamp = report.trial.started.timeIntervalSince1970
+            guard (0...4102444800).contains(timestamp) else { throw BudsBackup.Failure.invalid }
+            let url = stage.appendingPathComponent("\(Int(timestamp)).json")
+            guard !fm.fileExists(atPath: url.path) else { throw BudsBackup.Failure.invalid }
+            try file.write(to: url, options: .atomic)
+        }
+        if fm.fileExists(atPath: Self.folder.path) {
+            _ = try fm.replaceItemAt(Self.folder, withItemAt: stage)
+        } else { try fm.moveItem(at: stage, to: Self.folder) }
+        readArchive()
+    }
+
     func removeSaved(_ file: URL) {
         guard archive.contains(file) else { return }
         do {

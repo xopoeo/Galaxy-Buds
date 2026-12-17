@@ -8,10 +8,26 @@ struct DashboardView: View {
     @ObservedObject private var finder: FinderModel
     @Environment(\.scenePhase) private var scenePhase
     @AppStorage("screenMode") private var screenMode = "system"
-    @State private var selection = Tab.home
+    @State private var selection = BudsPage.home
+    @AppStorage("guided19") private var guided = false
+    private var visible: [BudsPage] {
+        PageLayout.shared.order.filter { page in
+            if page == .place && !finder.recordLocation { return false }
+            if (page == .sound || page == .features) && !bluetooth.controlsVisible { return false }
+            return !PageLayout.shared.hidden.contains(page)
+        }
+    }
 
-    private enum Tab: Hashable {
-        case home, history, place, sound, features, more
+    @ViewBuilder private func page(_ tab: BudsPage) -> some View {
+        switch tab {
+        case .home: HomeView(bluetooth: bluetooth) { selection = .history }
+        case .history: HistoryView(bluetooth: bluetooth)
+        case .place: FinderView(finder: finder)
+        case .tools: Toolbox(bt: bluetooth)
+        case .sound: SoundView(bluetooth: bluetooth)
+        case .features: FeaturesView(bluetooth: bluetooth)
+        case .more: MoreView(bluetooth: bluetooth, updates: updates)
+        }
     }
 
     init(bluetooth: BluetoothMonitor, updates: UpdateChecker) {
@@ -22,29 +38,12 @@ struct DashboardView: View {
 
     var body: some View {
         TabView(selection: $selection) {
-            HomeView(bluetooth: bluetooth) { selection = .history }
-                .tabItem { Label("耳机", systemImage: "earbuds") }
-                .tag(Tab.home)
-            HistoryView(bluetooth: bluetooth)
-                .tabItem { Label("历史", systemImage: "chart.xyaxis.line") }
-                .tag(Tab.history)
-            if finder.recordLocation {
-                FinderView(finder: finder)
-                    .tabItem { Label("位置", systemImage: "mappin.and.ellipse") }
-                    .tag(Tab.place)
+            ForEach(visible.contains(selection) ? visible : visible + [selection]) { tab in
+                page(tab).tabItem { Label(tab.rawValue, systemImage: tab.icon) }.tag(tab)
             }
-            if bluetooth.controlsVisible {
-                SoundView(bluetooth: bluetooth)
-                    .tabItem { Label("声音", systemImage: "slider.horizontal.3") }
-                    .tag(Tab.sound)
-                FeaturesView(bluetooth: bluetooth)
-                    .tabItem { Label("功能", systemImage: "square.grid.2x2") }
-                    .tag(Tab.features)
-            }
-            MoreView(bluetooth: bluetooth, updates: updates)
-                .tabItem { Label("设置", systemImage: "gearshape") }
-                .tag(Tab.more)
         }
+        .sheet(isPresented: Binding(get: { !guided }, set: { if !$0 { guided = true } })) { GuideView() }
+        .onChange(of: visible) { _, tabs in if !tabs.contains(selection) { selection = .home } }
         .onReceive(NotificationCenter.default.publisher(for: .showBudsHome)) { _ in
             selection = .home
         }
