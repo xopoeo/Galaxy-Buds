@@ -52,7 +52,7 @@ final class UpdateChecker: ObservableObject {
         do {
             let latest = try await fetchLatest()
             lastChecked = Date()
-            if Self.compare(latest.version, currentVersion) > 0 {
+            if VersionCheck.compare(latest.version, currentVersion) > 0 {
                 state = .available(latest)
             } else {
                 state = .upToDate(checked: Date())
@@ -71,37 +71,8 @@ final class UpdateChecker: ObservableObject {
             throw UpdateError.badResponse
         }
         let release = try JSONDecoder().decode(GitHubRelease.self, from: data)
-        guard let version = Self.extractVersion(release) else { throw UpdateError.noVersion }
+        guard let version = VersionCheck.extractVersion(release) else { throw UpdateError.noVersion }
         return Release(version: version, url: releaseURL)
-    }
-
-    /// 从 release 的说明里读 “<!-- version: x -->” 标记，没有就退回用标题或 tag。
-    static func extractVersion(_ release: GitHubRelease) -> String? {
-        if let body = release.body,
-           let range = body.range(of: #"version:\s*([0-9][0-9.]*)"#, options: .regularExpression) {
-            let marker = String(body[range])
-            if let v = marker.range(of: #"[0-9][0-9.]*"#, options: .regularExpression) {
-                return String(marker[v])
-            }
-        }
-        for text in [release.name, release.tagName].compactMap({ $0 }) {
-            if let v = text.range(of: #"[0-9]+(\.[0-9]+)+"#, options: .regularExpression) {
-                return String(text[v])
-            }
-        }
-        return nil
-    }
-
-    /// 逐段比较点分版本号。返回 1 表示 a 更新，-1 表示 b 更新，0 相等。
-    static func compare(_ a: String, _ b: String) -> Int {
-        let lhs = a.split(separator: ".").map { Int($0) ?? 0 }
-        let rhs = b.split(separator: ".").map { Int($0) ?? 0 }
-        for i in 0..<max(lhs.count, rhs.count) {
-            let l = i < lhs.count ? lhs[i] : 0
-            let r = i < rhs.count ? rhs[i] : 0
-            if l != r { return l > r ? 1 : -1 }
-        }
-        return 0
     }
 
     enum UpdateError: LocalizedError {
@@ -112,16 +83,5 @@ final class UpdateChecker: ObservableObject {
             case .noVersion: return "未能识别最新版本号"
             }
         }
-    }
-}
-
-struct GitHubRelease: Decodable {
-    let name: String?
-    let tagName: String?
-    let body: String?
-
-    enum CodingKeys: String, CodingKey {
-        case name, body
-        case tagName = "tag_name"
     }
 }

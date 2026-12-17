@@ -174,16 +174,16 @@ precondition(feAd.title == "Galaxy Buds FE" && feAd.detail.contains("三星耳�
 precondition(DeviceLabeler.describe(manufacturer: nil, serviceUUIDs: [], model: nil).detail == "没有可识别的广播信息")
 
 // 更新检测的版本比较和版本号解析。
-precondition(UpdateChecker.compare("1.7.0.25", "1.7.0.24") == 1)
-precondition(UpdateChecker.compare("1.7.0.24", "1.7.0.24") == 0)
-precondition(UpdateChecker.compare("1.8.0.1", "1.7.0.99") == 1)
-precondition(UpdateChecker.compare("1.7.0", "1.7.0.1") == -1)
-precondition(UpdateChecker.compare("2.0.0.0", "1.9.9.9") == 1)
-precondition(UpdateChecker.extractVersion(GitHubRelease(name: "最新构建 #24（v1.7.0.24）", tagName: "latest",
+precondition(VersionCheck.compare("1.7.0.25", "1.7.0.24") == 1)
+precondition(VersionCheck.compare("1.7.0.24", "1.7.0.24") == 0)
+precondition(VersionCheck.compare("1.8.0.1", "1.7.0.99") == 1)
+precondition(VersionCheck.compare("1.7.0", "1.7.0.1") == -1)
+precondition(VersionCheck.compare("2.0.0.0", "1.9.9.9") == 1)
+precondition(VersionCheck.extractVersion(GitHubRelease(name: "最新构建 #24（v1.7.0.24）", tagName: "latest",
     body: "版本 1.7.0.24\n<!-- version: 1.7.0.24 -->")) == "1.7.0.24")
-precondition(UpdateChecker.extractVersion(GitHubRelease(name: "最新构建 #24（v1.7.0.24）", tagName: "latest", body: nil)) == "1.7.0.24")
-precondition(UpdateChecker.extractVersion(GitHubRelease(name: nil, tagName: "v1.7.0.24", body: nil)) == "1.7.0.24")
-precondition(UpdateChecker.extractVersion(GitHubRelease(name: "latest", tagName: "latest", body: "no marker")) == nil)
+precondition(VersionCheck.extractVersion(GitHubRelease(name: "最新构建 #24（v1.7.0.24）", tagName: "latest", body: String?.none)) == "1.7.0.24")
+precondition(VersionCheck.extractVersion(GitHubRelease(name: String?.none, tagName: "v1.7.0.24", body: String?.none)) == "1.7.0.24")
+precondition(VersionCheck.extractVersion(GitHubRelease(name: "latest", tagName: "latest", body: "no marker")) == nil)
 
 // Advertising-only frame: still recognised as Buds, but no battery block.
 let advertisingOnly = Data(frame.prefix(26))
