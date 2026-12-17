@@ -90,7 +90,5 @@ jobs:
           gh release create latest GalaxyBuds-resign.ipa \
             --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" \
             --title "最新构建 #$GITHUB_RUN_NUMBER（v$version）" \
-            --notes "版本 $version（提交 $GITHUB_SHA）的待重签 IPA。需要用自己的证书重签后安装。
-
-<!-- version: $version -->"
-  echo "下载链接：https://github.com/$GITHUB_REPOSITORY/releases/latest/download/GalaxyBuds-resign.ipa" >> "$GITHUB_STEP_SUMMARY"
+            --notes "版本 $version（提交 $GITHUB_SHA）的待重签 IPA。需要用自己的证书重签后安装。 <!-- version: $version -->"
+          echo "下载链接：https://github.com/$GITHUB_REPOSITORY/releases/latest/download/GalaxyBuds-resign.ipa" >> "$GITHUB_STEP_SUMMARY"
