@@ -85,6 +85,20 @@ struct ModeTrial: Codable {
         frames += 1
     }
 
+    /// 实验数据是否已经够用：至少标记了三种模式，每种模式至少两轮，
+    /// 每轮在切换 2 秒后至少有 3 帧可比较的广播（和 `candidates` 的要求一致）。
+    var isComplete: Bool {
+        let marks = entries.filter { $0.event == "mark" }
+        let labels = Set(marks.map(\.mode))
+        guard labels.count >= 3 else { return false }
+        let markTimes = Dictionary(marks.map { ($0.round, $0.ms) }, uniquingKeysWith: { first, _ in first })
+        let rows = entries.filter {
+            $0.delta != nil && !$0.mode.isEmpty && $0.ms - (markTimes[$0.round] ?? $0.ms) >= 2000
+        }
+        let rounds = Dictionary(grouping: rows, by: \.round).values.filter { $0.count >= 3 }
+        return labels.allSatisfy { label in rounds.filter { $0.first?.mode == label }.count >= 2 }
+    }
+
     /// Require two independent rounds per label with at least three samples
     /// each, ignoring the two seconds after a manual transition.
     var candidates: [String] {

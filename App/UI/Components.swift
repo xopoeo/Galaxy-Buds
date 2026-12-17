@@ -36,6 +36,8 @@ struct BatteryRing: View {
     var tint = Theme.accent2
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     var charging = false
+    /// 手动刷新后等新结果：没有电量时显示“读取中”。
+    var waiting = false
 
     var body: some View {
         VStack(spacing: 6) {
@@ -53,10 +55,14 @@ struct BatteryRing: View {
                 VStack(spacing: 2) {
                     Image(systemName: charging ? "bolt.fill" : symbol).font(.caption2)
                         .foregroundStyle(charging ? Theme.accent2 : .secondary)
-                    Text(value.map { "\($0)%" } ?? "--")
-                        .font(.system(.title3, design: .rounded, weight: .bold)).monospacedDigit()
-                        .lineLimit(1).minimumScaleFactor(0.5).padding(.horizontal, 6)
-                        .contentTransition(.numericText())
+                    if value == nil, waiting {
+                        ProgressView().controlSize(.small)
+                    } else {
+                        Text(value.map { "\($0)%" } ?? "--")
+                            .font(.system(.title3, design: .rounded, weight: .bold)).monospacedDigit()
+                            .lineLimit(1).minimumScaleFactor(0.5).padding(.horizontal, 6)
+                            .contentTransition(.numericText())
+                    }
                 }
             }
             .aspectRatio(1, contentMode: .fit)
@@ -64,7 +70,7 @@ struct BatteryRing: View {
             VStack(spacing: 2) {
                 Text(title).font(.footnote.weight(.medium))
                 if value == nil || charging || source != nil {
-                    Text(value == nil ? "暂无读数" : (charging ? "充电中" : (source ?? "")))
+                    Text(value == nil ? (waiting ? "读取中" : "暂无读数") : (charging ? "充电中" : (source ?? "")))
                         .font(.caption2).foregroundStyle(charging ? Theme.accent2 : .secondary)
                 }
             }

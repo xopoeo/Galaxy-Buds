@@ -303,6 +303,8 @@ do {
     }
     precondition(trial.frames == 24)
     precondition(trial.candidates == ["39B [26] 0x04"])
+    // 只有两种模式，还不算完成。
+    precondition(!trial.isComplete)
     let saved = try JSONEncoder().encode(trial)
     let restored = try JSONDecoder().decode(ModeTrial.self, from: saved)
     precondition(restored.candidates == trial.candidates)
@@ -310,6 +312,22 @@ do {
     precondition(restored.entries.compactMap(\.delta).allSatisfy { $0[27..<36].allSatisfy { $0 == 0 } })
     trial.mark("off")
     precondition(trial.candidates.isEmpty)
+}
+// 三种模式各两轮、每轮切换 2 秒后有 3 帧以上：数据够用，实验可以自动结束。
+do {
+    let start = Date(timeIntervalSince1970: 5000)
+    var trial = ModeTrial(started: start, os: "test", build: "test", model: "budsfe")
+    let labels = ["anc", "ambient", "off", "anc", "ambient", "off"]
+    for (i, label) in labels.enumerated() {
+        let date = start.addingTimeInterval(Double(30 * i))
+        trial.mark(label, at: date)
+        precondition(!trial.isComplete)
+        for j in 0..<6 {
+            trial.sample(feFrame, battery: AdvertisementDecoder.decode(feFrame), rssi: -60, connectable: false,
+                         background: false, at: date.addingTimeInterval(Double(j)))
+        }
+    }
+    precondition(trial.isComplete)
 }
 print("ANC comparison passed")
 

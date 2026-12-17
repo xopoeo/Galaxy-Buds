@@ -78,7 +78,7 @@ struct HomeView: View {
                 )
             }
             Spacer()
-            Button(action: bluetooth.refresh) {
+            Button(action: bluetooth.manualRefresh) {
                 Image(systemName: "arrow.clockwise").font(.headline).frame(width: 42, height: 42)
                     .background(Color.white.opacity(0.12), in: Circle())
             }
@@ -96,13 +96,17 @@ struct HomeView: View {
 
     private func hero(at now: Date) -> some View {
         let age = bluetooth.lastReading.map { now.timeIntervalSince($0) }
-        let stale = age.map { $0 >= 900 || $0 < 0 || bluetooth.state != .poweredOn } ?? false
+        // 手动刷新等待新结果时不算“过期”，避免同时显示“上次读数”。
+        let stale = !bluetooth.awaitingFresh
+            && (age.map { $0 >= 900 || $0 < 0 || bluetooth.state != .poweredOn } ?? false)
         let left = bluetooth.levels[.left]
         let right = bluetooth.levels[.right]
         return VStack(spacing: 18) {
             HStack(spacing: 6) {
                 Image(systemName: stale ? "clock.badge.exclamationmark" : "clock")
-                if let date = bluetooth.lastReading {
+                if bluetooth.awaitingFresh {
+                    Text("正在读取新的电量…")
+                } else if let date = bluetooth.lastReading {
                     Text(stale ? "上次读数" : "最近更新")
                     Text(date, style: .relative)
                 } else {
@@ -128,7 +132,8 @@ struct HomeView: View {
                     BatteryRing(title: part.rawValue, symbol: part.icon, value: bluetooth.levels[part],
                                 source: stale ? "上次读数" : nil,
                                 tint: part == .left ? Theme.accent : (part == .right ? Theme.accent2 : Theme.good),
-                                charging: !stale && bluetooth.isCharging(part))
+                                charging: !stale && bluetooth.isCharging(part),
+                                waiting: bluetooth.awaitingFresh)
                 }
             }
             .opacity(stale ? 0.65 : 1)

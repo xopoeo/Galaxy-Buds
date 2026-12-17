@@ -80,6 +80,10 @@ final class BluetoothMonitor: NSObject, ObservableObject {
     @Published private(set) var refreshing = false
     /// 本轮扫描由刷新发起，结束时要清掉没有收到数据的旧电量。
     private var clearsStaleOnFinish = false
+    /// 手动刷新后、新电量到达前为 true，界面显示“读取中”。
+    @Published private(set) var awaitingFresh = false
+    /// 本轮刷新已经安排提前结束。
+    private var earlyStopScheduled = false
     @Published private(set) var reading = false
     @Published private(set) var levels: [BatteryPart: Int] = [:]
     @Published private(set) var devices: [NearbyDevice] = []
@@ -132,8 +136,12 @@ final class BluetoothMonitor: NSObject, ObservableObject {
         startPassiveScan()
         let end = DispatchWorkItem { [weak self] in self?.finishTrial("timeout") }
         trialDeadline = end
-        DispatchQueue.main.asyncAfter(deadline: .now() + 600, execute: end)
+        DispatchQueue.main.asyncAfter(deadline: .now() + Self.trialLimit, execute: end)
     }
+
+    /// 降噪实验最长 4 分钟：三种模式各两轮、每轮 30 秒约 3 分钟，留一分钟余量。
+    /// 数据足够判断时会更早自动结束（见 `ModeTrial.isComplete`）。
+    static let trialLimit: TimeInterval = 240
 
     func finishTrial(_ reason: String = "stop") {
         guard recorder.running else { return }
@@ -660,12 +668,23 @@ final class BluetoothMonitor: NSObject, ObservableObject {
         }
     }
 
+    /// 用户点刷新：先清掉界面上的电量，进入“读取中”，等本轮的新结果，不显示旧值。
+    func manualRefresh() {
+        guard foreground, !recorder.running, state == .poweredOn, !reading, pendingCommand == nil else { return }
+        levels = [:]
+        batterySource = [:]
+        awaitingFresh = true
+        log("手动刷新", selectedID)
+        refresh()
+    }
+
     func refresh() {
         guard foreground, !recorder.running, state == .poweredOn, !reading, pendingCommand == nil else { return }
         updateAudioRoute()
         scheduleRefresh()
         broadcastLevels = [:]
         clearsStaleOnFinish = true
+        earlyStopScheduled = false
         if link == .connected, let active {
             inspect(active)
             beginScan()
@@ -677,7 +696,7 @@ final class BluetoothMonitor: NSObject, ObservableObject {
 
     func resume() {
         if !foreground {
-            if recorder.running, let start = recorder.trial?.started, Date().timeIntervalSince(start) >= 600 {
+            if recorder.running, let start = recorder.trial?.started, Date().timeIntervalSince(start) >= Self.trialLimit {
                 finishTrial("timeout")
             }
             activityObserver?.cancel()
@@ -799,12 +818,24 @@ final class BluetoothMonitor: NSObject, ObservableObject {
             // 只有刷新（开始时清空过广播电量）才清掉过期的部分；诊断页的重新扫描不清。
             if self.clearsStaleOnFinish { self.updateLevels(scanFinished: true) }
             self.clearsStaleOnFinish = false
+            self.awaitingFresh = false
             if self.link == .idle && self.broadcastLevels.isEmpty {
                 self.status = "本次未收到电量广播。打开充电盒后可重新刷新。"
             }
         }
         scanDeadline = deadline
         DispatchQueue.main.asyncAfter(deadline: .now() + 12, execute: deadline)
+    }
+
+    /// 收到耳机的电量广播且耳机不可连接时调用：既然连不上，再扫下去也拿不到更多数据，
+    /// 等 2 秒收齐交替发送的几帧后就结束本轮刷新，不用扫满 12 秒。
+    /// 只用于刷新；诊断扫描、控制通道探测、降噪实验、记录所有广播时不提前结束。
+    private func finishRefreshEarly() {
+        guard clearsStaleOnFinish, !earlyStopScheduled, !probing, !captureAll, !recorder.running,
+              link == .idle, let deadline = scanDeadline, !deadline.isCancelled else { return }
+        earlyStopScheduled = true
+        log("提前结束刷新", selectedID, ["原因": "已收到电量广播，耳机不可连接"])
+        DispatchQueue.main.asyncAfter(deadline: .now() + 2, execute: deadline)
     }
 
     private func stopScan() {
@@ -1026,6 +1057,7 @@ final class BluetoothMonitor: NSObject, ObservableObject {
         }
         if !current.isEmpty { shareReading(current) }
         if !current.isEmpty, levels != current { levels = current }
+        if !current.isEmpty, awaitingFresh { awaitingFresh = false }
         if !current.isEmpty {
             if scheduledRefresh == nil || scheduledRefresh?.isCancelled == true { scheduleRefresh() }
             syncLiveActivity()
@@ -1228,7 +1260,8 @@ extension BluetoothMonitor: CBCentralManagerDelegate {
         let id = peripheral.identifier
         let manufacturer = advertisementData[CBAdvertisementDataManufacturerDataKey] as? Data
         // Passive monitoring never registers nearby devices, connects, or records location.
-        if recorder.running, let start = recorder.trial?.started, Date().timeIntervalSince(start) >= 600 {
+        if recorder.running, let start = recorder.trial?.started,
+           Date().timeIntervalSince(start) >= Self.trialLimit {
             finishTrial("timeout")
             if foreground { return }
         }
@@ -1238,9 +1271,15 @@ extension BluetoothMonitor: CBCentralManagerDelegate {
                   let selected = devices.first(where: { $0.id == selectedID }) else { return }
             let decoded = AdvertisementDecoder.decode(manufacturer, tokens: [token])
             guard decoded?.token == token || (decoded == nil && id == selectedID) else { return }
+            let framesBefore = recorder.count
             recorder.sample(manufacturer, battery: decoded, rssi: RSSI.intValue == 127 ? nil : RSSI.intValue,
                             connectable: (advertisementData[CBAdvertisementDataIsConnectable] as? NSNumber)?.boolValue,
                             background: !foreground)
+            // 新记下一帧时检查数据是否已经够用，够用就自动结束实验，不用扫满时限。
+            if recorder.running, recorder.count != framesBefore, recorder.trial?.isComplete == true {
+                finishTrial("complete")
+                if foreground { return }
+            }
             guard decoded != nil else { return }
             if !foreground {
                 backgroundPackets += 1
@@ -1300,6 +1339,7 @@ extension BluetoothMonitor: CBCentralManagerDelegate {
         }
         connectAutomatically()
         let decodedFields = manufacturer.map { receiveBattery($0, from: candidate) } ?? [:]
+        if !decodedFields.isEmpty, !candidate.connectable { finishRefreshEarly() }
 
         if candidate.target || candidate.samsung || captureAll || active?.identifier == candidate.id || !decodedFields.isEmpty {
             let fields = advertisementData.mapValues(DiagnosticValue.display)

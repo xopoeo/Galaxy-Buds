@@ -12,7 +12,7 @@ struct TrialView: View {
         List {
             Section("降噪广播对照") {
                 Text("戴好双耳，保持播放状态不变。长按耳机切换模式，听到提示后立即点对应标签。每段保持 30 秒，按降噪、环境音、降噪、环境音的顺序交替。能切换到关闭时也可加入两轮。")
-                Text("按钮只记录你听到的模式，不会向耳机发送指令。每次实验最长 10 分钟。")
+                Text("按钮只记录你听到的模式，不会向耳机发送指令。三种模式各记录两轮后会自动结束，最长 4 分钟。")
                     .font(.footnote).foregroundStyle(.secondary)
                 if recorder.running {
                     TimelineView(.periodic(from: .now, by: 1)) { tick in
