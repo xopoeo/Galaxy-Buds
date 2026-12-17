@@ -107,7 +107,7 @@ final class BluetoothMonitor: NSObject, ObservableObject {
     @Published var settings = ControlSettings.load() {
         didSet { settings.save() }
     }
-    @Published var liveActivityEnabled = UserDefaults.standard.object(forKey: "liveActivityEnabled") as? Bool ?? true {
+    @Published var liveActivityEnabled = SystemPreferences().live {
         didSet {
             UserDefaults.standard.set(liveActivityEnabled, forKey: "liveActivityEnabled")
             syncLiveActivity(force: true)
@@ -118,13 +118,9 @@ final class BluetoothMonitor: NSObject, ObservableObject {
     private var trialDeadline: DispatchWorkItem?
     private var activityObserver: Task<Void, Never>?
     private var backgroundPackets = 0
-    @Published var energy: EnergyPolicy = {
-        guard let data = UserDefaults.standard.data(forKey: "energy17"),
-              let policy = try? JSONDecoder().decode(EnergyPolicy.self, from: data) else { return EnergyPolicy() }
-        return policy
-    }() {
+    @Published var energy = SystemPreferences().energy {
         didSet {
-            UserDefaults.standard.set(try? JSONEncoder().encode(energy), forKey: "energy17")
+            SystemPreferences().save(energy)
             policyChanged()
             planCharge()
         }
@@ -267,7 +263,7 @@ final class BluetoothMonitor: NSObject, ObservableObject {
         log("后台监听结束", nil, ["原因": reason, "时长秒": String(Int(Date().timeIntervalSince(start))),
             "回调次数": String(callbacks), "电量帧": String(backgroundPackets), "处理次数": String(batteryUpdates)])
     }
-    @Published var backgroundBattery = UserDefaults.standard.bool(forKey: "backgroundBattery") {
+    @Published var backgroundBattery = SystemPreferences().background {
         didSet {
             UserDefaults.standard.set(backgroundBattery, forKey: "backgroundBattery")
             log("后台电量开关", nil, ["开启": String(backgroundBattery)])
@@ -339,26 +335,28 @@ final class BluetoothMonitor: NSObject, ObservableObject {
     private var predictionCache: [BatteryPart: CachedPrediction] = [:]
     private let alerts = BatteryAlerts()
     @Published private(set) var alertsDenied = false
-    @Published var alertsEnabled = UserDefaults.standard.bool(forKey: "alertsEnabled") {
+    private var checkedAlertPermission = false
+    private func checkAlertPermission() {
+        checkedAlertPermission = true
+        alertsDenied = false
+        alerts.requestAuthorization { [weak self] granted in
+            guard let self, self.alertsEnabled, !granted else { return }
+            self.alertsDenied = true
+            self.alertsEnabled = false
+        }
+    }
+
+    @Published var alertsEnabled = SystemPreferences().alerts {
         didSet {
             UserDefaults.standard.set(alertsEnabled, forKey: "alertsEnabled")
             guard alertsEnabled != oldValue else { return }
             if !alertsEnabled { cancelAdvice("forgotten"); cancelAdvice("habitCharge") }
-            if alertsEnabled {
-                alertsDenied = false
-                alerts.requestAuthorization { [weak self] granted in
-                    guard let self, !granted else { return }
-                    self.alertsDenied = true
-                    self.alertsEnabled = false
-                }
-            } else {
-                alerts.reset()
-            }
+            if alertsEnabled { checkAlertPermission() }
+            else { alerts.reset() }
         }
     }
-    @Published var fullParts = Set((UserDefaults.standard.stringArray(forKey: "fullParts") ??
-        BatteryPart.allCases.map(\.rawValue)).compactMap { BatteryPart(rawValue: $0) }) {
-        didSet { UserDefaults.standard.set(fullParts.map(\.rawValue), forKey: "fullParts") }
+    @Published var fullParts = SystemPreferences().full {
+        didSet { SystemPreferences().save(fullParts) }
     }
     @Published var breakEnabled = UserDefaults.standard.bool(forKey: "breakEnabled") {
         didSet {
@@ -389,7 +387,7 @@ final class BluetoothMonitor: NSObject, ObservableObject {
         }
     }
 
-    @Published var alertThreshold = UserDefaults.standard.object(forKey: "alertThreshold") as? Int ?? 20 {
+    @Published var alertThreshold = SystemPreferences().threshold {
         didSet {
             UserDefaults.standard.set(alertThreshold, forKey: "alertThreshold")
             alerts.resetLow()
@@ -534,7 +532,7 @@ final class BluetoothMonitor: NSObject, ObservableObject {
         syncUsage()
         log("恢复完成", nil, ["电量记录": String(history.samples.count), "使用记录": String(usage.sessions.count)])
     }
-    @Published var refreshInterval = UserDefaults.standard.object(forKey: "refreshInterval") as? Int ?? 300 {
+    @Published var refreshInterval = SystemPreferences().refresh {
         didSet {
             UserDefaults.standard.set(refreshInterval, forKey: "refreshInterval")
             scheduleRefresh()
@@ -878,6 +876,12 @@ final class BluetoothMonitor: NSObject, ObservableObject {
             levels[.right] = previous.right
             levels[.chargingCase] = previous.box
         }
+        let prefs = SystemPreferences()
+        prefs.save(energy)
+        prefs.save(fullParts)
+        if let version = Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String {
+            UserDefaults.standard.set(version, forKey: "appSettingsVersion")
+        }
         central = CBCentralManager(delegate: self, queue: .main)
         policyChanged()
         learnPower(now: Date(), notify: false)
@@ -929,7 +933,24 @@ final class BluetoothMonitor: NSObject, ObservableObject {
         }
     }
 
+    private func applySystemPreferences() {
+        let prefs = SystemPreferences()
+        let policy = prefs.energy
+        let parts = prefs.full
+        if alertThreshold != prefs.threshold { alertThreshold = prefs.threshold }
+        if fullParts != parts { fullParts = parts }
+        if alertsEnabled != prefs.alerts { alertsEnabled = prefs.alerts }
+        // Settings can enable notifications before the app has ever launched.
+        if alertsEnabled && !checkedAlertPermission { checkAlertPermission() }
+        if energy != policy { energy = policy }
+        if refreshInterval != prefs.refresh { refreshInterval = prefs.refresh }
+        if backgroundBattery != prefs.background { backgroundBattery = prefs.background }
+        if liveActivityEnabled != prefs.live { liveActivityEnabled = prefs.live }
+        else if !liveActivityEnabled && liveActivity.active { syncLiveActivity(force: true) }
+    }
+
     func resume() {
+        applySystemPreferences()
         if !foreground {
             if awaitingFresh || clearsStaleOnFinish { lastRefreshEnd = .distantPast }
             if recorder.running, let start = recorder.trial?.started, Date().timeIntervalSince(start) >= Self.trialLimit {

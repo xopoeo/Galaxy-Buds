@@ -546,3 +546,41 @@ do {
     precondition(LowMessage.render(" ", part: .chargingCase, level: 5) == "充电盒只剩 5%，请尽快充电。")
 }
 print("Box notice and low battery template checks passed")
+
+do {
+    let suite = "BudsSettingsTest." + UUID().uuidString
+    let defaults = UserDefaults(suiteName: suite)!
+    defer { defaults.removePersistentDomain(forName: suite) }
+    let prefs = SystemPreferences(defaults)
+    precondition(prefs.full == Set(BatteryPart.allCases))
+    precondition(prefs.refresh == 300 && prefs.threshold == 20)
+    precondition(prefs.live && !prefs.background && !prefs.alerts)
+    var legacy = EnergyPolicy()
+    legacy.adaptive = false
+    legacy.start = 21
+    legacy.habit = true
+    defaults.set(try JSONEncoder().encode(legacy), forKey: "energy17")
+    defaults.set([BatteryPart.left.rawValue], forKey: "fullParts")
+    defaults.set(true, forKey: "fullRight")
+    prefs.save(prefs.energy)
+    prefs.save(prefs.full)
+    precondition(!defaults.bool(forKey: "adaptiveRefresh"))
+    precondition(prefs.full == Set([BatteryPart.left, .right]))
+    precondition(!defaults.bool(forKey: "fullCase"))
+    defaults.set(true, forKey: "energySaver")
+    defaults.set(false, forKey: "followLowPower")
+    defaults.set(0, forKey: "refreshInterval")
+    defaults.set(15, forKey: "alertThreshold")
+    precondition(prefs.refresh == 0 && prefs.threshold == 15)
+    let merged = prefs.energy
+    precondition(merged.saver && !merged.followSystem && !merged.adaptive)
+    precondition(merged.habit && merged.start == 21)
+    prefs.save(Set<BatteryPart>())
+    precondition(prefs.full.isEmpty && !defaults.bool(forKey: "fullLeft"))
+    prefs.save(EnergyPolicy())
+    precondition(defaults.bool(forKey: "adaptiveRefresh") && !defaults.bool(forKey: "energySaver"))
+    defaults.set(-1, forKey: "refreshInterval")
+    defaults.set(99, forKey: "alertThreshold")
+    precondition(prefs.refresh == 300 && prefs.threshold == 20)
+}
+print("System settings migration and round-trip checks passed")

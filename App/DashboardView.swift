@@ -45,6 +45,9 @@ struct DashboardView: View {
                 .tabItem { Label("设置", systemImage: "gearshape") }
                 .tag(Tab.more)
         }
+        .onReceive(NotificationCenter.default.publisher(for: .showBudsHome)) { _ in
+            selection = .home
+        }
         .onOpenURL { url in
             guard url.scheme == "xopoeo-buds" else { return }
             switch url.host {

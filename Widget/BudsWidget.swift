@@ -161,6 +161,22 @@ struct BudsWidgets: WidgetBundle {
     var body: some Widget {
         BudsWidget()
         BudsLiveActivity()
+        if #available(iOS 18.0, *) {
+            BudsHomeControl()
+        }
+    }
+}
+
+@available(iOS 18.0, *)
+struct BudsHomeControl: ControlWidget {
+    var body: some ControlWidgetConfiguration {
+        StaticControlConfiguration(kind: "io.github.xopoeo.galaxybuds.home") {
+            ControlWidgetButton(action: OpenBudsIntent(target: .battery)) {
+                Label("耳机电量", systemImage: "earbuds")
+            }
+        }
+        .displayName("耳机电量")
+        .description("打开 Galaxy Buds 首页，查看左右耳和充电盒电量。")
     }
 }
 

@@ -41,6 +41,8 @@ jobs:
         run: |
           app=build/DerivedData/Build/Products/Release-iphoneos/GalaxyBuds.app
           test -x "$app/GalaxyBuds"
+          plutil -lint "$app/Settings.bundle/Root.plist"
+          plutil -extract PreferenceSpecifiers xml1 -o - "$app/Settings.bundle/Root.plist" > /dev/null
           test ! -f "$app/embedded.mobileprovision"
           test "$(plutil -extract CFBundleDisplayName raw -o - "$app/Info.plist")" = "Galaxy Buds"
           plutil -extract NSBluetoothAlwaysUsageDescription raw -o - "$app/Info.plist" > /dev/null
@@ -66,6 +68,7 @@ jobs:
           zip -qry GalaxyBuds-resign.ipa Payload
           unzip -tq GalaxyBuds-resign.ipa
           unzip -p GalaxyBuds-resign.ipa Payload/GalaxyBuds.app/Info.plist | plutil -lint -
+          unzip -p GalaxyBuds-resign.ipa Payload/GalaxyBuds.app/Settings.bundle/Root.plist | plutil -lint -
           shasum -a 256 GalaxyBuds-resign.ipa >> "$GITHUB_STEP_SUMMARY"
 
       - name: 上传待重签 IPA

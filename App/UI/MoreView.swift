@@ -38,6 +38,17 @@ struct MoreView: View {
                         }.buttonStyle(.plain)
                     }
                     group("提醒") { alertRows }
+                    group("系统设置与快捷入口") {
+                        Button {
+                            if let url = URL(string: UIApplication.openSettingsURLString) { openURL(url) }
+                        } label: {
+                            NavLabel(title: "打开 iPhone 设置", subtitle: "电量管理、通知、主题和实时活动", symbol: "gearshape")
+                        }.buttonStyle(.plain)
+                        if #available(iOS 18.0, *) {
+                            Text("在控制中心长按空白处，轻点「添加控制」，搜索「耳机电量」即可添加首页快捷入口。")
+                                .font(.footnote).foregroundStyle(.secondary)
+                        }
+                    }
                     group("Siri 与快捷指令") {
                         Label("查询 Galaxy Buds 电量", systemImage: "waveform.circle.fill")
                             .font(.headline).foregroundStyle(Theme.accent2)
